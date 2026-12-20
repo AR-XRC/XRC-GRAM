@@ -74,7 +74,7 @@ LOG="$(pwd)/xrc-gradle.log"
 CODE=$?
 tail -n 300 "$LOG"
 if [ $CODE -ne 0 ]; then
-  grep -E "error:|FAILED|What went wrong" -A2 "$LOG" | head -n 120 | while IFS= read -r line; do
+  grep -E "error:" "$LOG" | head -n 60 | while IFS= read -r line; do
     echo "::error title=XRC GRAM build::$line"
   done
 fi

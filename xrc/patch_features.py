@@ -787,6 +787,7 @@ import android.widget.ScrollView;
 import android.widget.Toast;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
@@ -933,7 +934,7 @@ public class XrcSettingsActivity extends BaseFragment {
             XrcSettings.setInt(color ? "profile_color" : "badge_style", which);
             cell.setTextAndValue(title, options[which], color);
         });
-        builder.setNegativeButton(getString(R.string.Cancel), null);
+        builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
         showDialog(builder.create());
     }
 
