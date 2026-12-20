@@ -120,8 +120,7 @@ def patch(path, old, new, label):
         print(f"already patched: {label}")
         return
     if old not in s:
-        print(f"WARN anchor not found: {label}")
-        return
+        raise SystemExit(f"PATCH FAILED anchor not found: {label}")
     p.write_text(s.replace(old, new, 1))
     print(f"ok {label}")
 

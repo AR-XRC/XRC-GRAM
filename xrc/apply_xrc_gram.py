@@ -14,13 +14,16 @@ def sub_file(path, pattern, repl, count=0, flags=0):
     s = p.read_text()
     s2, n = re.subn(pattern, repl, s, count=count, flags=flags)
     if n == 0:
-        print(f"WARN no match in {path}: {pattern[:60]}")
+        raise SystemExit(f"PATCH FAILED no match in {path}: {pattern[:60]}")
     else:
         p.write_text(s2)
         print(f"ok {path}: {n} replacement(s)")
 
 # 1) applicationId base: com.xrc.gram (debug adds .beta, standalone adds .web)
 sub_file("gradle.properties", r"^APP_PACKAGE=.*$", "APP_PACKAGE=com.xrc.gram", flags=re.M)
+# Bump versionCode so fixed builds install over the broken first build.
+sub_file("gradle.properties", r"^APP_VERSION_CODE=(\d+)$",
+         lambda m: f"APP_VERSION_CODE={int(m.group(1)) + 1}", flags=re.M)
 
 # 2) App name in every locale: XRC GRAM only
 for strings in sorted(SRC.glob("TMessagesProj/src/main/res/values*/strings.xml")):

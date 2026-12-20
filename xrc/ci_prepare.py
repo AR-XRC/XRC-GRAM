@@ -9,6 +9,7 @@
   account owner is required later. No official Firebase/API credentials are used.
 """
 import json
+import os
 import re
 from pathlib import Path
 
@@ -17,9 +18,12 @@ SRC = ROOT / "upstream"
 
 app_gradle = SRC / "TMessagesProj_App" / "build.gradle"
 s = app_gradle.read_text()
+abi = os.environ.get("XRC_ABI", "arm64-v8a").strip()
+assert abi in ("arm64-v8a", "x86_64"), f"unexpected XRC_ABI: {abi}"
 s, n = re.subn(r'abiFilters "armeabi-v7a", "arm64-v8a", "x86", "x86_64"',
-               'abiFilters "arm64-v8a"', s)
-print(f"abiFilters narrowed: {n}")
+               f'abiFilters "{abi}"', s)
+print(f"abiFilters narrowed to {abi}: {n}")
+assert n >= 1, "abiFilters anchor not found"
 s, n = re.subn(r"ndk\.debugSymbolLevel = 'FULL'", "ndk.debugSymbolLevel = 'NONE'", s)
 print(f"debugSymbolLevel NONE: {n}")
 app_gradle.write_text(s)
