@@ -105,7 +105,7 @@ jobs:
           grep -F 'instance9' upstream/TMessagesProj/jni/tgnet/ConnectionsManager.cpp
           grep -F 'xrcQrGeneration' upstream/TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java
           grep -F 'hide_sponsored' upstream/TMessagesProj/src/main/java/org/telegram/ui/XrcSettingsActivity.java
-          grep -F 'APP_VERSION_CODE=7430' upstream/gradle.properties
+          grep -F 'APP_VERSION_CODE=7431' upstream/gradle.properties
           grep -Eq 'public static int APP_ID = [1-9][0-9]*;' "$BV"
           echo "static checks OK"
 
@@ -171,7 +171,7 @@ jobs:
             adb logcat -c
             adb shell am start -n com.xrc.gram.beta/org.telegram.ui.LaunchActivity
             sleep 25
-            PID="$(adb shell ps -A | grep -m1 'com.xrc.gram.beta' | awk '{print $2}' || true)"
+            PID="$(adb shell ps -A | grep -m1 'xrc.gram.beta' | awk '{print $2}' || true)"
             echo "app pid: ${PID:-none}"
             adb shell screencap -p /sdcard/xrc-smoke.png || true
             adb pull /sdcard/xrc-smoke.png xrc-smoke.png || true
