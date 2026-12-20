@@ -97,3 +97,24 @@ jobs:
           test -n "$APK"
           cp "$APK" dist/XRC-GRAM-debug-arm64.apk
           ls -lh dist/
+                - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: XRC-GRAM-debug-arm64
+          path: dist/XRC-GRAM-debug-arm64.apk
+          if-no-files-found: error
+
+      - name: Publish debug release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          NOTES="XRC GRAM debug test build (arm64-v8a), based on official Telegram Android 13.4.6 (commit 4a0740dc2a41e53bbb563eee9dafdcf3999bb8d7) with XRC GRAM patches from this repository (GPL). Package com.xrc.gram.beta installs beside official Telegram, no root. Login requires the owner's own TG_API_ID/TG_API_HASH Actions secrets from my.telegram.org; without them login will not work. Push notifications need the owner's real Firebase project (dummy google-services.json is used for this test build)."
+          if gh release view xrc-gram-debug >/dev/null 2>&1; then
+            gh release upload xrc-gram-debug dist/XRC-GRAM-debug-arm64.apk --clobber
+            gh release edit xrc-gram-debug --title "XRC GRAM debug" --notes "$NOTES"
+          else
+            gh release create xrc-gram-debug dist/XRC-GRAM-debug-arm64.apk \
+              --title "XRC GRAM debug" --notes "$NOTES" --prerelease
+          fi
