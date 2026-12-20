@@ -350,6 +350,279 @@ def patch(path, old, new, label):
     print(f"ok {label}")
 
 
+# --- 1b) Restricted forwarding (AyuForward-style): the gate above only
+# un-hides the Forward button. The server still rejects
+# messages.forwardMessages for noforwards content, and no client can make
+# the server create a real fwd_from header for it. Like AyuGram's
+# AyuForwarder, restricted messages are therefore re-sent/re-uploaded as
+# copies instead of a forward request, preserving text/caption, ALL
+# entities (incl. custom-emoji document ids), rich message (text),
+# inline URL buttons, media and album grouping. A local fwd_from header
+# is attached to the outgoing copy so it looks "forwarded" on this device
+# while sending; the recipient receives a normal copy (no forwarded-from
+# header), and after server sync the local header may be replaced by the
+# server's copy. Custom-emoji entities are sent as-is: whether they
+# survive is decided by the server (sending custom emoji normally
+# requires the sender to have Premium; otherwise the server strips the
+# entity and the fallback emoji remains) -- no client-side trick changes
+# that. Inserted after the gate loop so the raw noforwards reads below
+# are not themselves gated.
+patch(
+    "org/telegram/messenger/SendMessagesHelper.java",
+    """    public void processForwardFromMyName(MessageObject messageObject, long did, long payStars, long monoForumPeerId, MessageSuggestionParams suggestionParams) {""",
+    """    // XRC GRAM: raw restriction check (message-level or peer-level). The
+    // noforwards gate makes the usual helpers report false while
+    // save_restricted is on, so read the underlying fields directly.
+    private boolean xrcIsRestricted(MessageObject msgObj) {
+        if (msgObj == null || msgObj.messageOwner == null) {
+            return false;
+        }
+        if (msgObj.messageOwner.noforwards) {
+            return true;
+        }
+        long dialogId = msgObj.getDialogId();
+        if (dialogId < 0) {
+            TLRPC.Chat chat = getMessagesController().getChat(-dialogId);
+            if (chat != null && chat.noforwards) {
+                return true;
+            }
+            if (chat != null && chat.migrated_to != null) {
+                TLRPC.Chat migratedTo = getMessagesController().getChat(chat.migrated_to.channel_id);
+                return migratedTo != null && migratedTo.noforwards;
+            }
+            return false;
+        }
+        if (dialogId > 0 && dialogId != getUserConfig().getClientUserId()) {
+            TLRPC.UserFull userFull = getMessagesController().getUserFull(dialogId);
+            return userFull != null && (userFull.noforwards_peer_enabled || userFull.noforwards_my_enabled);
+        }
+        return false;
+    }
+
+    // XRC GRAM: keep only inline buttons a copy can legally carry
+    // (URL / switch-inline / URL-auth / buy), like the official forward
+    // path; drop the whole markup if it contains anything else.
+    private TLRPC.ReplyMarkup xrcCopyableMarkup(TLRPC.Message owner) {
+        if (!(owner.reply_markup instanceof TLRPC.TL_replyInlineMarkup)) {
+            return null;
+        }
+        TLRPC.TL_replyInlineMarkup src = (TLRPC.TL_replyInlineMarkup) owner.reply_markup;
+        TLRPC.TL_replyInlineMarkup out = new TLRPC.TL_replyInlineMarkup();
+        for (int a = 0; a < src.rows.size(); a++) {
+            TL_keyboard.KeyboardInlineButtonRow srcRow = src.rows.get(a);
+            TL_keyboard.TL_keyboardInlineButtonRow row = new TL_keyboard.TL_keyboardInlineButtonRow();
+            for (int b = 0; b < srcRow.buttons.size(); b++) {
+                TL_keyboard.KeyboardInlineButton button = srcRow.buttons.get(b);
+                if (TLKeyboardHelper.isType(button, TL_keyboard.TL_inlineButtonTypeUrl.class)
+                        || TLKeyboardHelper.isType(button, TL_keyboard.TL_inlineButtonTypeSwitchInline.class)
+                        || TLKeyboardHelper.isType(button, TL_keyboard.TL_inlineButtonTypeUrlAuth.class)
+                        || TLKeyboardHelper.isType(button, TL_keyboard.TL_inlineButtonTypeBuy.class)) {
+                    row.buttons.add(button);
+                } else {
+                    return null;
+                }
+            }
+            if (!row.buttons.isEmpty()) {
+                out.rows.add(row);
+            }
+        }
+        return out.rows.isEmpty() ? null : out;
+    }
+
+    // XRC GRAM: re-send a restricted message as a copy (AyuForward-style),
+    // preserving text/caption, all entities incl. custom emoji, rich
+    // message, inline URL buttons, photo/document media and albums.
+    private void xrcResendRestrictedCopy(MessageObject msgObj, long peer, boolean hideCaption, boolean notify, int scheduleDate, int scheduleRepeatPeriod, MessageObject replyToTopMsg, long payStars, long monoForumPeerId, MessageSuggestionParams suggestionParams, long xrcGroupId, boolean xrcGroupFinal) {
+        TLRPC.Message owner = msgObj.messageOwner;
+        if (owner == null) {
+            return;
+        }
+        String caption = hideCaption ? "" : owner.message;
+        ArrayList<TLRPC.MessageEntity> entities = hideCaption || owner.entities == null ? null : new ArrayList<>(owner.entities);
+        SendMessageParams fparams = null;
+        if (owner.media != null && owner.media.photo instanceof TLRPC.TL_photo) {
+            fparams = SendMessageParams.of((TLRPC.TL_photo) owner.media.photo, null, peer, null, replyToTopMsg, caption, entities, xrcCopyableMarkup(owner), null, notify, scheduleDate, scheduleRepeatPeriod, owner.media.ttl_seconds, msgObj, false);
+        } else if (owner.media != null && owner.media.document instanceof TLRPC.TL_document) {
+            fparams = SendMessageParams.of((TLRPC.TL_document) owner.media.document, null, owner.attachPath, peer, null, replyToTopMsg, caption, entities, xrcCopyableMarkup(owner), null, notify, scheduleDate, scheduleRepeatPeriod, owner.media.ttl_seconds, msgObj, null, false);
+        } else if (owner.media instanceof TLRPC.TL_messageMediaVenue || owner.media instanceof TLRPC.TL_messageMediaGeo) {
+            fparams = SendMessageParams.of(owner.media, peer, null, replyToTopMsg, null, null, notify, scheduleDate, scheduleRepeatPeriod);
+        } else if (owner.media != null && owner.media.phone_number != null) {
+            TLRPC.User user = new TLRPC.TL_userContact_old2();
+            user.phone = owner.media.phone_number;
+            user.first_name = owner.media.first_name;
+            user.last_name = owner.media.last_name;
+            user.id = owner.media.user_id;
+            fparams = SendMessageParams.of(user, peer, null, replyToTopMsg, null, null, notify, scheduleDate, scheduleRepeatPeriod);
+        } else if ((owner.message != null && !owner.message.isEmpty()) || owner.rich_message != null) {
+            TLRPC.WebPage webPage = owner.media instanceof TLRPC.TL_messageMediaWebPage ? owner.media.webpage : null;
+            fparams = SendMessageParams.of(owner.message == null ? "" : owner.message, peer, null, replyToTopMsg, webPage, webPage != null, owner.entities == null ? null : new ArrayList<>(owner.entities), xrcCopyableMarkup(owner), null, notify, scheduleDate, scheduleRepeatPeriod, null, false);
+            if (owner.rich_message != null) {
+                fparams.richMessage = owner.rich_message;
+            }
+        }
+        if (fparams == null) {
+            return;
+        }
+        // Album grouping + local "forwarded from" header info. The header
+        // is local-only (see patch below); the server copy has none.
+        java.util.HashMap<String, String> xrcParams = new java.util.HashMap<>();
+        if (xrcGroupId != 0) {
+            xrcParams.put("groupId", "" + xrcGroupId);
+            if (xrcGroupFinal) {
+                xrcParams.put("final", "1");
+            }
+        }
+        long xrcFwdPeer = msgObj.getDialogId();
+        int xrcFwdMsg = msgObj.getId();
+        int xrcFwdDate = owner.date;
+        String xrcFwdName = null;
+        if (owner.fwd_from != null) {
+            if (owner.fwd_from.from_id != null) {
+                xrcFwdPeer = DialogObject.getPeerDialogId(owner.fwd_from.from_id);
+            }
+            if (owner.fwd_from.channel_post != 0) {
+                xrcFwdMsg = owner.fwd_from.channel_post;
+            }
+            if (owner.fwd_from.date != 0) {
+                xrcFwdDate = owner.fwd_from.date;
+            }
+            xrcFwdName = owner.fwd_from.from_name;
+        }
+        xrcParams.put("xrc_fwd_peer", "" + xrcFwdPeer);
+        xrcParams.put("xrc_fwd_msg", "" + xrcFwdMsg);
+        xrcParams.put("xrc_fwd_date", "" + xrcFwdDate);
+        if (xrcFwdName != null) {
+            xrcParams.put("xrc_fwd_name", xrcFwdName);
+        }
+        fparams.params = xrcParams;
+        fparams.payStars = payStars;
+        fparams.monoForumPeer = monoForumPeerId;
+        fparams.suggestionParams = suggestionParams;
+        fparams.invert_media = owner.invert_media;
+        if (owner.media != null) {
+            fparams.hasMediaSpoilers = owner.media.spoiler;
+        }
+        sendMessage(fparams);
+    }
+
+    public void processForwardFromMyName(MessageObject messageObject, long did, long payStars, long monoForumPeerId, MessageSuggestionParams suggestionParams) {""",
+    "restricted-forward copy helpers",
+)
+patch(
+    "org/telegram/messenger/SendMessagesHelper.java",
+    """        if (messages == null || messages.isEmpty()) {
+            return 0;
+        }
+        int sendResult = 0;""",
+    """        if (messages == null || messages.isEmpty()) {
+            return 0;
+        }
+        // XRC GRAM: forwarding restricted content via forwardMessages is
+        // rejected by the server even though the button is un-hidden.
+        // Re-send restricted messages as copies; forward the rest normally.
+        if (XrcSettings.saveRestricted() && !DialogObject.isEncryptedDialog(peer)) {
+            ArrayList<MessageObject> xrcRest = null;
+            boolean xrcAnyRestricted = false;
+            java.util.HashMap<Long, Long> xrcGroups = new java.util.HashMap<>();
+            java.util.HashMap<Long, Integer> xrcGroupLast = new java.util.HashMap<>();
+            for (int a = 0; a < messages.size(); a++) {
+                MessageObject m = messages.get(a);
+                if (xrcIsRestricted(m) && m.messageOwner != null && m.messageOwner.grouped_id != 0) {
+                    xrcGroupLast.put(m.messageOwner.grouped_id, a);
+                }
+            }
+            for (int a = 0; a < messages.size(); a++) {
+                MessageObject msgObj = messages.get(a);
+                if (xrcIsRestricted(msgObj)) {
+                    xrcAnyRestricted = true;
+                    long xrcGroupId = 0;
+                    boolean xrcGroupFinal = false;
+                    if (msgObj.messageOwner != null && msgObj.messageOwner.grouped_id != 0) {
+                        Long g = xrcGroups.get(msgObj.messageOwner.grouped_id);
+                        if (g == null) {
+                            g = Utilities.random.nextLong();
+                            xrcGroups.put(msgObj.messageOwner.grouped_id, g);
+                        }
+                        xrcGroupId = g;
+                        Integer last = xrcGroupLast.get(msgObj.messageOwner.grouped_id);
+                        xrcGroupFinal = last != null && last == a;
+                    }
+                    xrcResendRestrictedCopy(msgObj, peer, hideCaption, notify, scheduleDate, scheduleRepeatPeriod, replyToTopMsg, payStars, monoForumPeerId, suggestionParams, xrcGroupId, xrcGroupFinal);
+                } else {
+                    if (xrcRest == null) {
+                        xrcRest = new ArrayList<>();
+                    }
+                    xrcRest.add(msgObj);
+                }
+            }
+            if (xrcAnyRestricted) {
+                return xrcRest == null || xrcRest.isEmpty() ? 0 : sendMessage(xrcRest, peer, forwardFromMyName, hideCaption, notify, scheduleDate, scheduleRepeatPeriod, replyToTopMsg, video_timestamp, payStars, monoForumPeerId, suggestionParams);
+            }
+        }
+        int sendResult = 0;""",
+    "restricted-forward copy intercept",
+)
+
+
+# --- 1c) Local "forwarded from" header for restricted copies: purely a
+# local display header on the outgoing copy (AyuForward-style). It is
+# NOT sent to the server; recipients see a normal copy, and the server's
+# version may replace the local one after sync.
+patch(
+    "org/telegram/messenger/SendMessagesHelper.java",
+    """            long groupId = 0;
+            boolean isFinalGroupMedia = false;
+            if (params != null) {
+                String groupIdStr = params.get("groupId");
+                if (groupIdStr != null) {
+                    groupId = Utilities.parseLong(groupIdStr);
+                    newMsg.grouped_id = groupId;
+                    newMsg.flags |= 131072;
+                }
+                isFinalGroupMedia = params.get("final") != null;
+            }
+""",
+    """            long groupId = 0;
+            boolean isFinalGroupMedia = false;
+            if (params != null) {
+                String groupIdStr = params.get("groupId");
+                if (groupIdStr != null) {
+                    groupId = Utilities.parseLong(groupIdStr);
+                    newMsg.grouped_id = groupId;
+                    newMsg.flags |= 131072;
+                }
+                isFinalGroupMedia = params.get("final") != null;
+                // XRC GRAM: local-only forwarded header for restricted copies.
+                String xrcFwdPeerStr = params.get("xrc_fwd_peer");
+                if (xrcFwdPeerStr != null && newMsg.fwd_from == null) {
+                    long xrcFwdPeer = Utilities.parseLong(xrcFwdPeerStr);
+                    TLRPC.TL_messageFwdHeader xrcHeader = new TLRPC.TL_messageFwdHeader();
+                    if (xrcFwdPeer != 0) {
+                        xrcHeader.from_id = getMessagesController().getPeer(xrcFwdPeer);
+                        xrcHeader.flags |= 1;
+                    }
+                    String xrcFwdName = params.get("xrc_fwd_name");
+                    if (xrcFwdName != null) {
+                        xrcHeader.from_name = xrcFwdName;
+                        xrcHeader.flags |= 32;
+                    }
+                    String xrcFwdMsgStr = params.get("xrc_fwd_msg");
+                    if (xrcFwdMsgStr != null) {
+                        xrcHeader.channel_post = Utilities.parseInt(xrcFwdMsgStr);
+                        if (xrcHeader.channel_post != 0) {
+                            xrcHeader.flags |= 4;
+                        }
+                    }
+                    String xrcFwdDateStr = params.get("xrc_fwd_date");
+                    xrcHeader.date = xrcFwdDateStr != null ? Utilities.parseInt(xrcFwdDateStr) : newMsg.date;
+                    newMsg.fwd_from = xrcHeader;
+                    newMsg.flags |= TLRPC.MESSAGE_FLAG_FWD;
+                }
+            }
+""",
+    "restricted-copy local forwarded header",
+)
+
 # --- 2) Deleted messages: keep incoming deletions locally with a marker.
 patch(
     "org/telegram/messenger/MessagesController.java",
