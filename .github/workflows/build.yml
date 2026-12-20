@@ -17,9 +17,13 @@ concurrency:
 
 jobs:
   build:
-    name: XRC GRAM debug APK (arm64-v8a)
+    name: XRC GRAM debug APK (${{ matrix.abi }})
     runs-on: ubuntu-latest
     timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, x86_64]
     steps:
       - name: Checkout XRC GRAM patches
         uses: actions/checkout@v4
@@ -61,8 +65,9 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('upstream/**/*.gradle', 'upstream/gradle.properties', 'upstream/gradle/wrapper/gradle-wrapper.properties') }}
+          key: gradle-${{ runner.os }}-${{ matrix.abi }}-${{ hashFiles('upstream/**/*.gradle', 'upstream/gradle.properties', 'upstream/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
+            gradle-${{ runner.os }}-${{ matrix.abi }}-
             gradle-${{ runner.os }}-
 
       - name: Apply XRC GRAM modifications
@@ -70,6 +75,7 @@ jobs:
         env:
           TG_API_ID: ${{ secrets.TG_API_ID }}
           TG_API_HASH: ${{ secrets.TG_API_HASH }}
+          XRC_ABI: ${{ matrix.abi }}
         run: |
           set -euo pipefail
           python3 -m pip install --quiet pillow
@@ -78,6 +84,20 @@ jobs:
           python3 xrc/patch_features.py
           python3 xrc/ci_prepare.py
           grep -E '^APP_PACKAGE=' upstream/gradle.properties
+          grep -E '^APP_VERSION_CODE=' upstream/gradle.properties
+
+      - name: Static checks (crash fix present, keys injected, no secrets printed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          THEME=upstream/TMessagesProj/src/main/java/org/telegram/ui/ActionBar/Theme.java
+          BV=upstream/TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java
+          grep -F 'xrcTheme.isDark = ThemeInfo.DARK;' "$THEME"
+          grep -F 'xrcTheme.setAccentColorOptions' "$THEME"
+          grep -F 'getThemeFileValues(pathToFile != null ? new File(pathToFile) : null, assetName, wallpaperLink)' "$THEME"
+          grep -F 'SUPPORTS_FPNV = false' "$BV"
+          grep -Eq 'public static int APP_ID = [1-9][0-9]*;' "$BV"
+          echo "static checks OK"
 
       - name: Build debug APK
         shell: bash
@@ -95,15 +115,83 @@ jobs:
           find upstream/TMessagesProj_App/build/outputs/apk -name '*.apk' -print
           APK="$(find upstream/TMessagesProj_App/build/outputs/apk -name '*.apk' | head -n 1)"
           test -n "$APK"
-          cp "$APK" dist/XRC-GRAM-debug-arm64.apk
+          cp "$APK" "dist/XRC-GRAM-debug-${{ matrix.abi }}.apk"
           ls -lh dist/
+          AAPT="$ANDROID_HOME/build-tools/36.0.0/aapt2"
+          "$AAPT" dump badging "dist/XRC-GRAM-debug-${{ matrix.abi }}.apk" | head -n 3
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: XRC-GRAM-debug-arm64
-          path: dist/XRC-GRAM-debug-arm64.apk
+          name: XRC-GRAM-debug-${{ matrix.abi }}
+          path: dist/XRC-GRAM-debug-${{ matrix.abi }}.apk
           if-no-files-found: error
+
+  smoke:
+    name: Emulator smoke test (x86_64, launch + crash check)
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Download x86_64 APK
+        uses: actions/download-artifact@v4
+        with:
+          name: XRC-GRAM-debug-x86_64
+          path: dist
+
+      - name: Enable KVM
+        shell: bash
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install, launch and check for crashes on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: Nexus 6
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: |
+            set -e
+            adb install -r dist/XRC-GRAM-debug-x86_64.apk
+            adb logcat -c
+            adb shell am start -n com.xrc.gram.beta/org.telegram.ui.LaunchActivity
+            sleep 25
+            PID="$(adb shell pidof com.xrc.gram.beta || true)"
+            echo "app pid: ${PID:-none}"
+            adb shell screencap -p /sdcard/xrc-smoke.png || true
+            adb pull /sdcard/xrc-smoke.png xrc-smoke.png || true
+            adb logcat -d > xrc-logcat.txt || true
+            if grep -E "FATAL EXCEPTION|Process: com.xrc.gram.beta" xrc-logcat.txt; then echo "CRASH DETECTED"; exit 1; fi
+            if [ -z "$PID" ]; then echo "APP NOT RUNNING AFTER LAUNCH"; exit 1; fi
+            adb shell dumpsys activity activities | grep -m1 -E "topResumedActivity|ResumedActivity" || true
+            echo "SMOKE TEST PASSED: app launched and stayed alive, no fatal crash in logcat"
+
+      - name: Upload smoke evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: XRC-GRAM-smoke-evidence
+          path: |
+            xrc-smoke.png
+            xrc-logcat.txt
+          if-no-files-found: ignore
+
+  publish:
+    name: Publish debug release (only after smoke test passes)
+    needs: [build, smoke]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download arm64 APK
+        uses: actions/download-artifact@v4
+        with:
+          name: XRC-GRAM-debug-arm64-v8a
+          path: dist
 
       - name: Publish debug release
         shell: bash
@@ -111,11 +199,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          NOTES="XRC GRAM debug test build (arm64-v8a), based on official Telegram Android 13.4.6 (commit 4a0740dc2a41e53bbb563eee9dafdcf3999bb8d7) with XRC GRAM patches from this repository (GPL). Package com.xrc.gram.beta installs beside official Telegram, no root. Login requires the owner's own TG_API_ID/TG_API_HASH Actions secrets from my.telegram.org; without them login will not work. Push notifications need the owner's real Firebase project (dummy google-services.json is used for this test build)."
-          if gh release view xrc-gram-debug >/dev/null 2>&1; then
-            gh release upload xrc-gram-debug dist/XRC-GRAM-debug-arm64.apk --clobber
-            gh release edit xrc-gram-debug --title "XRC GRAM debug" --notes "$NOTES"
+          mv dist/XRC-GRAM-debug-arm64-v8a.apk dist/XRC-GRAM-debug-arm64.apk
+          ls -lh dist/
+          NOTES="XRC GRAM debug test build (arm64-v8a), based on official Telegram Android 13.4.6 (commit 4a0740dc2a41e53bbb563eee9dafdcf3999bb8d7) with XRC GRAM patches from this repository (GPL). Package com.xrc.gram.beta installs beside official Telegram, no root. Emulator smoke test (x86_64 build: install, launch, 25s alive, no fatal crash) passed before publishing; login and post-login screens are not covered by the emulator test. Login requires the owner's own TG_API_ID/TG_API_HASH Actions secrets from my.telegram.org. Push notifications need the owner's real Firebase project (dummy google-services.json is used for this test build)."
+          if gh release view xrc-gram-debug --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload xrc-gram-debug dist/XRC-GRAM-debug-arm64.apk --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit xrc-gram-debug --title "XRC GRAM debug" --notes "$NOTES" --repo "$GITHUB_REPOSITORY"
           else
             gh release create xrc-gram-debug dist/XRC-GRAM-debug-arm64.apk \
-              --title "XRC GRAM debug" --notes "$NOTES" --prerelease
+              --title "XRC GRAM debug" --notes "$NOTES" --prerelease --repo "$GITHUB_REPOSITORY"
           fi
