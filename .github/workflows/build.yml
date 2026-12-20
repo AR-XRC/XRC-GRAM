@@ -96,6 +96,16 @@ jobs:
           grep -F 'xrcTheme.setAccentColorOptions' "$THEME"
           grep -F 'getThemeFileValues(pathToFile != null ? new File(pathToFile) : null, assetName, wallpaperLink)' "$THEME"
           grep -F 'SUPPORTS_FPNV = false' "$BV"
+          grep -F 'MAX_ACCOUNT_COUNT = 10' upstream/TMessagesProj/src/main/java/org/telegram/messenger/UserConfig.java
+          grep -F '#define MAX_ACCOUNT_COUNT 10' upstream/TMessagesProj/jni/tgnet/Defines.h
+          grep -F 'TL_auth_importBotAuthorization' upstream/TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java
+          grep -F 'TL_auth_exportLoginToken' upstream/TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java
+          grep -F 'XRCGram settings' upstream/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
+          test -f upstream/TMessagesProj/src/main/java/org/telegram/ui/XrcSettingsActivity.java
+          grep -F 'instance9' upstream/TMessagesProj/jni/tgnet/ConnectionsManager.cpp
+          grep -F 'xrcQrGeneration' upstream/TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java
+          grep -F 'hide_sponsored' upstream/TMessagesProj/src/main/java/org/telegram/ui/XrcSettingsActivity.java
+          grep -F 'APP_VERSION_CODE=7430' upstream/gradle.properties
           grep -Eq 'public static int APP_ID = [1-9][0-9]*;' "$BV"
           echo "static checks OK"
 
@@ -161,7 +171,7 @@ jobs:
             adb logcat -c
             adb shell am start -n com.xrc.gram.beta/org.telegram.ui.LaunchActivity
             sleep 25
-            PID="$(adb shell pidof com.xrc.gram.beta || true)"
+            PID="$(adb shell ps -A | grep -m1 'com.xrc.gram.beta' | awk '{print $2}' || true)"
             echo "app pid: ${PID:-none}"
             adb shell screencap -p /sdcard/xrc-smoke.png || true
             adb pull /sdcard/xrc-smoke.png xrc-smoke.png || true
