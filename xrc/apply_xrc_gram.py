@@ -94,15 +94,15 @@ else:
 
 # 5) BuildVars: blank official keys; owner must insert own api_id/api_hash.
 bv = "TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java"
-sub_file(bv, r"public static int APP_ID = \d+;",
+sub_file(bv, r"public static int APP_ID = \d+;[^\n]*",
          "public static int APP_ID = 0; // XRC GRAM: fill with owner's own api_id from my.telegram.org")
-sub_file(bv, r'public static String APP_HASH = "[^"]*";',
+sub_file(bv, r'public static String APP_HASH = "[^"]*";[^\n]*',
          'public static String APP_HASH = ""; // XRC GRAM: fill with owner\'s own api_hash from my.telegram.org')
-sub_file(bv, r'public static String SAFETYNET_KEY = "[^"]*";',
+sub_file(bv, r'public static String SAFETYNET_KEY = "[^"]*";[^\n]*',
          'public static String SAFETYNET_KEY = ""; // XRC GRAM: own key or empty to disable')
-sub_file(bv, r'public static String GOOGLE_AUTH_CLIENT_ID = "[^"]*";',
+sub_file(bv, r'public static String GOOGLE_AUTH_CLIENT_ID = "[^"]*";[^\n]*',
          'public static String GOOGLE_AUTH_CLIENT_ID = ""; // XRC GRAM: own client id')
-sub_file(bv, r'public static String HUAWEI_APP_ID = "[^"]*";',
+sub_file(bv, r'public static String HUAWEI_APP_ID = "[^"]*";[^\n]*',
          'public static String HUAWEI_APP_ID = ""; // XRC GRAM: own app id')
 sub_file(bv, r"public static boolean SUPPORTS_PASSKEYS = true;",
          "public static boolean SUPPORTS_PASSKEYS = false; // XRC GRAM fork: passkeys only work on official app ids")

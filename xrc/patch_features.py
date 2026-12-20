@@ -959,7 +959,7 @@ public class XrcSettingsActivity extends BaseFragment {
                 layout.addView(info, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
             }
             for (int i = 0; i < keys.length; i++) {
-                String[] parts = keys[i].split("\\|", 3);
+                String[] parts = keys[i].split("\\\\|", 3);
                 final String key = parts[0];
                 final boolean def = "1".equals(parts[2]);
                 TextCheckCell cell = new TextCheckCell(context);
