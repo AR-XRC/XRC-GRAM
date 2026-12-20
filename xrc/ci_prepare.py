@@ -61,3 +61,24 @@ for module in ("TMessagesProj", "TMessagesProj_App"):
     print(f"dummy google-services.json -> {module}")
 print("::warning title=XRC GRAM push disabled::Dummy google-services.json in use; "
       "FCM push notifications need the owner's real Firebase project for com.xrc.gram.")
+
+# Wrap gradlew so compile errors surface as GitHub annotations (logs need auth).
+gradlew = SRC / "gradlew"
+real = SRC / "gradlew.real"
+if gradlew.exists() and not real.exists():
+    gradlew.rename(real)
+    gradlew.write_text("""#!/bin/sh
+# XRC GRAM CI wrapper: echo compiler errors as annotations on failure.
+LOG="$(pwd)/xrc-gradle.log"
+./gradlew.real "$@" > "$LOG" 2>&1
+CODE=$?
+tail -n 300 "$LOG"
+if [ $CODE -ne 0 ]; then
+  grep -E "error:|FAILED|What went wrong" -A2 "$LOG" | head -n 120 | while IFS= read -r line; do
+    echo "::error title=XRC GRAM build::$line"
+  done
+fi
+exit $CODE
+""")
+    gradlew.chmod(0o755)
+    print("gradlew wrapped for error annotations")

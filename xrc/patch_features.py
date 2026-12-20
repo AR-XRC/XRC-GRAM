@@ -60,6 +60,48 @@ public class XrcSettings {
         if (p != null) p.edit().putInt(key, value).apply();
     }
 
+    // Local decorative profile look (own profile only, on-device only).
+    // Grants nothing and claims no verification or subscription.
+    public static final int[] PROFILE_COLORS = {
+            0xFF0A84FF, // أزرق
+            0xFF8B7CF6, // بنفسجي
+            0xFFF472B6, // وردي
+            0xFF2DD4BF, // تركوازي
+            0xFFF5C451, // ذهبي
+            0xFF30D158, // أخضر
+    };
+    public static final String[] PROFILE_COLOR_NAMES = {
+            "أزرق", "بنفسجي", "وردي", "تركوازي", "ذهبي", "أخضر",
+    };
+    public static final String[] BADGE_TEXTS = {
+            "⭐", "💎", "❤", "⚡", "👑", "",
+    };
+    public static final String[] BADGE_NAMES = {
+            "نجمة ⭐", "ماسة 💎", "قلب ❤", "برق ⚡", "تاج 👑", "بدون شارة",
+    };
+
+    /** Index into PROFILE_COLORS (profile_color, default 0 = blue). */
+    public static int profileColorIndex() {
+        int index = getInt("profile_color", 0);
+        return index < 0 || index >= PROFILE_COLORS.length ? 0 : index;
+    }
+
+    /** Chosen local profile name colour as an ARGB int. */
+    public static int profileColor() {
+        return PROFILE_COLORS[profileColorIndex()];
+    }
+
+    /** Index into BADGE_TEXTS (badge_style, default 0 = star). */
+    public static int badgeStyle() {
+        int index = getInt("badge_style", 0);
+        return index < 0 || index >= BADGE_TEXTS.length ? 0 : index;
+    }
+
+    /** Chosen local badge text, or "" for no badge. */
+    public static String badgeText() {
+        return BADGE_TEXTS[badgeStyle()];
+    }
+
     /** Keeps the first 3 and last 3 digits, stars in between. */
     public static String maskPhone(String phone) {
         if (phone == null) {
@@ -750,6 +792,7 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.XrcSettings;
 import org.telegram.ui.ActionBar.ActionBar;
+import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.HeaderCell;
@@ -760,9 +803,9 @@ import org.telegram.ui.Components.LayoutHelper;
 
 /**
  * XRC GRAM feature settings, grouped in sections. Only toggles that are
- * actually wired to behaviour are shown. No Local Premium / paid-feature
- * unlocking: the profile star is a local decorative look for your own
- * profile only and grants nothing.
+ * actually wired to behaviour are shown. No paid-feature unlocking: the
+ * profile colour and badge are a local decorative look for your own
+ * profile only and grant nothing.
  */
 public class XrcSettingsActivity extends BaseFragment {
 
@@ -835,7 +878,7 @@ public class XrcSettingsActivity extends BaseFragment {
             { // الملف الشخصي
                     "hide_phone_profile|إخفاء الرقم في البروفايل|1",
                     "show_id_profile|إظهار ID في البروفايل|1",
-                    "premium_look|مظهر بروفايل Premium محلي|1",
+                    "premium_look|مظهر البروفايل المحلي|1",
                     "hide_profile_actions|إخفاء أزرار إجراءات البروفايل|0",
             },
             { // الإشعارات: لا مفاتيح مربوطة بعد
@@ -878,6 +921,20 @@ public class XrcSettingsActivity extends BaseFragment {
     private void syncSystemSettingsFromXrc() {
         applyValue("use_system_font", XrcSettings.getBool("use_system_font", false));
         applyValue("use_system_emoji", XrcSettings.getBool("use_system_emoji", false));
+    }
+
+    /** Colour/badge picker for the profile section; saves and refreshes the row. */
+    private void showProfileChoice(Context context, boolean color, TextCell cell) {
+        final String title = color ? "لون البروفايل" : "شكل الشارة";
+        final String[] options = color ? XrcSettings.PROFILE_COLOR_NAMES : XrcSettings.BADGE_NAMES;
+        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+        builder.setTitle(title);
+        builder.setItems(options, (dialog, which) -> {
+            XrcSettings.setInt(color ? "profile_color" : "badge_style", which);
+            cell.setTextAndValue(title, options[which], color);
+        });
+        builder.setNegativeButton(getString(R.string.Cancel), null);
+        showDialog(builder.create());
     }
 
     private void toast(Context context, String text) {
@@ -963,13 +1020,30 @@ public class XrcSettingsActivity extends BaseFragment {
                 final String key = parts[0];
                 final boolean def = "1".equals(parts[2]);
                 TextCheckCell cell = new TextCheckCell(context);
-                cell.setTextAndCheck(parts[1], currentValue(key, def), i != keys.length - 1);
+                cell.setTextAndCheck(parts[1], currentValue(key, def), i != keys.length - 1 || section == 6);
                 cell.setOnClickListener(v -> {
                     boolean value = !currentValue(key, def);
                     applyValue(key, value);
                     cell.setChecked(value);
                 });
                 layout.addView(cell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+            }
+            if (section == 6) { // الملف الشخصي: لون الاسم وشكل الشارة المحليان
+                TextCell colorCell = new TextCell(context);
+                colorCell.setTextAndValue("لون البروفايل",
+                        XrcSettings.PROFILE_COLOR_NAMES[XrcSettings.profileColorIndex()], true);
+                colorCell.setOnClickListener(v -> showProfileChoice(context, true, colorCell));
+                layout.addView(colorCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+                TextCell badgeCell = new TextCell(context);
+                badgeCell.setTextAndValue("شكل الشارة",
+                        XrcSettings.BADGE_NAMES[XrcSettings.badgeStyle()], false);
+                badgeCell.setOnClickListener(v -> showProfileChoice(context, false, badgeCell));
+                layout.addView(badgeCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+                TextInfoPrivacyCell info = new TextInfoPrivacyCell(context);
+                info.setText("لون البروفايل والشارة يظهران على جهازك فقط بجانب اسمك في بروفايلك، ولا يغيّران حسابك عند الآخرين.");
+                layout.addView(info, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
             }
         }
 
@@ -1317,13 +1391,39 @@ patch(
 patch(
     "org/telegram/ui/ProfileActivity.java",
     """                nameTextView.setText(newString);""",
-    """                if (user.self && org.telegram.messenger.XrcSettings.getBool("premium_look", true) && !getMessagesController().isPremiumUser(user)) {
-                    // XRC GRAM: local decorative star on your own profile only.
-                    // Grants nothing and claims no verification or subscription.
-                    newString = newString + " \\u2b50";
+    """                if (user.self && org.telegram.messenger.XrcSettings.getBool("premium_look", true)) {
+                    // XRC GRAM: local decorative badge and name colour on your
+                    // own profile only. Grants nothing and claims no
+                    // verification or subscription.
+                    String xrcBadge = org.telegram.messenger.XrcSettings.badgeText();
+                    if (!xrcBadge.isEmpty()) {
+                        newString = newString + " " + xrcBadge;
+                    }
+                    nameTextView.setTextColor(org.telegram.messenger.XrcSettings.profileColor());
                 }
                 nameTextView.setText(newString);""",
-    "premium look star on own profile",
+    "local badge and name colour on own profile",
+)
+# The header animations keep calling setTextColor while scrolling/expanding,
+# so the chosen colour is enforced inside nameTextView's own setTextColor
+# override instead of at one call site. The header gradient is left alone:
+# it is driven by the peer colour plus content-light/blur logic, so forcing
+# a local gradient there would fight those animations; name colour + badge
+# are the local look.
+patch(
+    "org/telegram/ui/ProfileActivity.java",
+    """            public void setTextColor(int color) {
+                // the color of the header's state; over the glass of the hidden avatar the simple screens' title
+                nameTextColor = color;""",
+    """            public void setTextColor(int color) {
+                if (userId != 0 && userId == getUserConfig().getClientUserId()
+                        && org.telegram.messenger.XrcSettings.getBool("premium_look", true)) {
+                    // XRC GRAM: local profile name colour, own profile only.
+                    color = org.telegram.messenger.XrcSettings.profileColor();
+                }
+                // the color of the header's state; over the glass of the hidden avatar the simple screens' title
+                nameTextColor = color;""",
+    "local profile name colour survives header animations",
 )
 patch(
     "org/telegram/ui/ProfileActivity.java",
