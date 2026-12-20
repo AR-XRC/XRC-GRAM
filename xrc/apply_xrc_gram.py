@@ -48,6 +48,17 @@ if "xrcgram.attheme" not in s:
         xrcTheme.previewInColor = 0xff0b1e42;
         xrcTheme.previewOutColor = 0xff2dd4bf;
         xrcTheme.sortIndex = 0;
+        // XRC GRAM crash fix: ThemeInfo.isDark() only knows the built-in names
+        // ("Dark Blue"/"Night"/"Blue"/...). For any other name it falls through
+        // to getThemeFileValues(new File(pathToFile), ...) and pathToFile is
+        // null for an asset theme, so new File((String) null) throws NPE.
+        // That NPE escaped on the UI thread (auto-night check / dialogs) and
+        // killed the app ~2s after opening. Declare darkness explicitly and
+        // give the theme accents like every other built-in asset theme, so
+        // themeAccents/themeAccentsMap/accentBaseColor are initialized too.
+        xrcTheme.isDark = ThemeInfo.DARK;
+        xrcTheme.setAccentColorOptions(new int[] { 0xFF2DD4BF });
+        sortAccents(xrcTheme);
         themes.add(currentDayTheme = currentNightTheme = defaultTheme = xrcTheme);
         themesDict.put("XRC GRAM", xrcTheme);
 
@@ -58,6 +69,12 @@ if "xrcgram.attheme" not in s:
                   "themes.add(themeInfo);", 1)
     s = s.replace('themesDict.put("Dark Blue", currentNightTheme = themeInfo);',
                   'themesDict.put("Dark Blue", themeInfo);', 1)
+    # Defensive: never build a File from a null pathToFile in isDark();
+    # asset themes (pathToFile == null, assetName set) read from assets.
+    old_isdark = "                SparseIntArray colors = getThemeFileValues(new File(pathToFile), null, wallpaperLink);"
+    new_isdark = "                SparseIntArray colors = getThemeFileValues(pathToFile != null ? new File(pathToFile) : null, assetName, wallpaperLink);"
+    assert old_isdark in s, "isDark anchor not found"
+    s = s.replace(old_isdark, new_isdark, 1)
     theme.write_text(s)
     print("ok Theme.java default theme")
 else:
@@ -79,6 +96,8 @@ sub_file(bv, r"public static boolean SUPPORTS_PASSKEYS = true;",
          "public static boolean SUPPORTS_PASSKEYS = false; // XRC GRAM fork: passkeys only work on official app ids")
 sub_file(bv, r"public static boolean CHECK_UPDATES = true;",
          "public static boolean CHECK_UPDATES = false; // XRC GRAM fork: no official update channel")
+sub_file(bv, r"public static boolean SUPPORTS_FPNV = true;",
+         "public static boolean SUPPORTS_FPNV = false; // XRC GRAM fork: no real Firebase project yet")
 
 # 6) Launcher icon background: navy gradient instead of Telegram blue
 for name in ("icon_background_sa.xml",):

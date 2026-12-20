@@ -28,19 +28,25 @@ import java.util.Set;
 /** XRC GRAM local feature settings (defaults on, stored on-device only). */
 public class XrcSettings {
     private static SharedPreferences prefs() {
-        return ApplicationLoader.applicationContext.getSharedPreferences("xrcgram", Context.MODE_PRIVATE);
+        Context context = ApplicationLoader.applicationContext;
+        return context != null ? context.getSharedPreferences("xrcgram", Context.MODE_PRIVATE) : null;
     }
 
     public static boolean saveRestricted() {
-        return prefs().getBoolean("save_restricted", true);
+        SharedPreferences p = prefs();
+        return p == null || p.getBoolean("save_restricted", true);
     }
 
     public static boolean viewDeleted() {
-        return prefs().getBoolean("view_deleted", true);
+        SharedPreferences p = prefs();
+        return p == null || p.getBoolean("view_deleted", true);
     }
 
     public static void markDeleted(long dialogId, Iterable<Integer> messageIds) {
         SharedPreferences p = prefs();
+        if (p == null || messageIds == null) {
+            return;
+        }
         Set<String> set = new HashSet<>(p.getStringSet("deleted_messages", new HashSet<>()));
         for (Integer id : messageIds) {
             if (id != null) {
@@ -54,7 +60,11 @@ public class XrcSettings {
         if (!viewDeleted()) {
             return false;
         }
-        Set<String> set = prefs().getStringSet("deleted_messages", null);
+        SharedPreferences p = prefs();
+        if (p == null) {
+            return false;
+        }
+        Set<String> set = p.getStringSet("deleted_messages", null);
         if (set == null) {
             return false;
         }
