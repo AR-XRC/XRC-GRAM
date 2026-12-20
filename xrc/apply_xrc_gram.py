@@ -23,7 +23,7 @@ def sub_file(path, pattern, repl, count=0, flags=0):
 sub_file("gradle.properties", r"^APP_PACKAGE=.*$", "APP_PACKAGE=com.xrc.gram", flags=re.M)
 # Bump versionCode so fixed builds install over the broken first build.
 sub_file("gradle.properties", r"^APP_VERSION_CODE=(\d+)$",
-         lambda m: f"APP_VERSION_CODE={int(m.group(1)) + 1}", flags=re.M)
+         lambda m: f"APP_VERSION_CODE={int(m.group(1)) + 3}", flags=re.M)
 
 # 2) App name in every locale: XRC GRAM only
 for strings in sorted(SRC.glob("TMessagesProj/src/main/res/values*/strings.xml")):
@@ -43,13 +43,13 @@ theme = SRC / "TMessagesProj/src/main/java/org/telegram/ui/ActionBar/Theme.java"
 s = theme.read_text()
 if "xrcgram.attheme" not in s:
     anchor = '        ThemeInfo themeInfo = new ThemeInfo();\n        themeInfo.name = "Blue";'
-    block = """        // XRC GRAM: navy/turquoise motion-video style is the default day and night theme.
+    block = """        // XRC GRAM: iOS glass blue style (MRTelegram-inspired) is the default day and night theme.
         ThemeInfo xrcTheme = new ThemeInfo();
         xrcTheme.name = "XRC GRAM";
         xrcTheme.assetName = "xrcgram.attheme";
-        xrcTheme.previewBackgroundColor = 0xff040918;
-        xrcTheme.previewInColor = 0xff0b1e42;
-        xrcTheme.previewOutColor = 0xff2dd4bf;
+        xrcTheme.previewBackgroundColor = 0xff000000;
+        xrcTheme.previewInColor = 0xff1c1c1e;
+        xrcTheme.previewOutColor = 0xff0a84ff;
         xrcTheme.sortIndex = 0;
         // XRC GRAM crash fix: ThemeInfo.isDark() only knows the built-in names
         // ("Dark Blue"/"Night"/"Blue"/...). For any other name it falls through
@@ -60,7 +60,7 @@ if "xrcgram.attheme" not in s:
         // give the theme accents like every other built-in asset theme, so
         // themeAccents/themeAccentsMap/accentBaseColor are initialized too.
         xrcTheme.isDark = ThemeInfo.DARK;
-        xrcTheme.setAccentColorOptions(new int[] { 0xFF2DD4BF });
+        xrcTheme.setAccentColorOptions(new int[] { 0xFF0A84FF });
         sortAccents(xrcTheme);
         themes.add(currentDayTheme = currentNightTheme = defaultTheme = xrcTheme);
         themesDict.put("XRC GRAM", xrcTheme);
@@ -111,8 +111,8 @@ for name in ("icon_background_sa.xml",):
     <gradient
         android:type="linear"
         android:angle="90"
-        android:startColor="#07122E"
-        android:endColor="#040918" />
+        android:startColor="#0A84FF"
+        android:endColor="#000000" />
 </shape>
 ''')
         print("ok", name)
