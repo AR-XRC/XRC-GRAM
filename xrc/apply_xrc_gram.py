@@ -32,7 +32,7 @@ sub_file("gradle.properties", r"^APP_PACKAGE=.*$", "APP_PACKAGE=com.xrc.gram", f
 # over it. Explicit number (not upstream+3) so re-runs and upstream bumps
 # cannot silently drift or go backwards; raise it deliberately per release.
 sub_file("gradle.properties", r"^APP_VERSION_CODE=\d+$",
-         "APP_VERSION_CODE=7431", flags=re.M)
+         "APP_VERSION_CODE=7432", flags=re.M)
 
 # 2) App name in every locale: XRC GRAM only
 for strings in sorted(SRC.glob("TMessagesProj/src/main/res/values*/strings.xml")):

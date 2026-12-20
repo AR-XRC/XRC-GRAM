@@ -1676,10 +1676,10 @@ patch(
 )
 # The header animations keep calling setTextColor while scrolling/expanding,
 # so the chosen colour is enforced inside nameTextView's own setTextColor
-# override instead of at one call site. The header gradient is left alone:
-# it is driven by the peer colour plus content-light/blur logic, so forcing
-# a local gradient there would fight those animations; name colour + badge
-# are the local look.
+# override instead of at one call site. The header gradient goes through
+# TopView.setBackgroundColorId (the same entry point the official peer
+# colour uses), so the existing gradient/backdrop/content-light animations
+# keep working with locally chosen colours instead of fighting them.
 patch(
     "org/telegram/ui/ProfileActivity.java",
     """            public void setTextColor(int color) {
@@ -1694,6 +1694,64 @@ patch(
                 // the color of the header's state; over the glass of the hidden avatar the simple screens' title
                 nameTextColor = color;""",
     "local profile name colour survives header animations",
+)
+# Header background gradient in the chosen local colour, own profile only.
+# Overrides the colours fed into the official gradient/backdrop machinery
+# at its single entry point, so scroll/expand/blur animations are unchanged.
+patch(
+    "org/telegram/ui/ProfileActivity.java",
+    """        public void setBackgroundColorId(MessagesController.PeerColor peerColor, boolean animated) {
+            if (peerColor != null) {""",
+    """        public void setBackgroundColorId(MessagesController.PeerColor peerColor, boolean animated) {
+            if (userId != 0 && userId == getUserConfig().getClientUserId()
+                    && org.telegram.messenger.XrcSettings.getBool("premium_look", true)) {
+                // XRC GRAM: local profile header gradient in the chosen
+                // colour, own profile only. Darkened variants keep the
+                // white header text readable, like official peer colours.
+                hasColorById = true;
+                int xrcColor = org.telegram.messenger.XrcSettings.profileColor();
+                color1 = ColorUtils.blendARGB(xrcColor, 0xFF000000, 0.55f);
+                color2 = ColorUtils.blendARGB(xrcColor, 0xFF000000, 0.20f);
+                actionBarBackgroundColor = ColorUtils.blendARGB(color1, color2, 0.25f);
+                emojiColor = PeerColorActivity.adaptProfileEmojiColor(color1);
+                btnColor = Theme.multAlpha(emojiColor, .15f);
+            } else if (peerColor != null) {""",
+    "local profile header gradient colour",
+)
+# The profile is a main tab: switching tabs does not call onResume, so a
+# colour/badge changed in XRCGram settings never redrew the cached profile
+# fragment. Refresh name/badge/gradient whenever the tab becomes visible.
+patch(
+    "org/telegram/ui/ProfileActivity.java",
+    """    public void onBecomeFullyVisible() {
+        super.onBecomeFullyVisible();""",
+    """    public void onBecomeFullyVisible() {
+        super.onBecomeFullyVisible();
+        // XRC GRAM: re-read local profile look (colour/badge/gradient)
+        // after returning from settings or switching main tabs.
+        updateProfileData(true);
+        if (topView != null) {
+            topView.setBackgroundColorId(peerColor, true);
+        }""",
+    "refresh local profile look when tab becomes visible",
+)
+# Tapping the username/ID row copies the ID itself (the official handler
+# only copies @username, so the shown ID could not be copied at all).
+patch(
+    "org/telegram/ui/ProfileActivity.java",
+    """    private boolean processOnClickOrPress(final int position, final View view, final float x, final float y) {
+        if (position == usernameRow || position == setUsernameRow) {""",
+    """    private boolean processOnClickOrPress(final int position, final View view, final float x, final float y) {
+        if (position == usernameRow
+                && org.telegram.messenger.XrcSettings.getBool("show_id_profile", true)) {
+            long xrcId = userId != 0 ? userId : -chatId;
+            if (xrcId != 0 && AndroidUtilities.addToClipboard(String.valueOf(xrcId))) {
+                BulletinFactory.of(this).createCopyBulletin("تم نسخ الـID", resourcesProvider).show();
+                return true;
+            }
+        }
+        if (position == usernameRow || position == setUsernameRow) {""",
+    "tap username row copies profile ID",
 )
 patch(
     "org/telegram/ui/ProfileActivity.java",
