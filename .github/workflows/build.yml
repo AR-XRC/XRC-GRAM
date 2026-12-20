@@ -105,7 +105,7 @@ jobs:
           grep -F 'instance9' upstream/TMessagesProj/jni/tgnet/ConnectionsManager.cpp
           grep -F 'xrcQrGeneration' upstream/TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java
           grep -F 'hide_sponsored' upstream/TMessagesProj/src/main/java/org/telegram/ui/XrcSettingsActivity.java
-          grep -F 'APP_VERSION_CODE=7431' upstream/gradle.properties
+          grep -F 'APP_VERSION_CODE=7432' upstream/gradle.properties
           grep -Eq 'public static int APP_ID = [1-9][0-9]*;' "$BV"
           echo "static checks OK"
 
@@ -171,14 +171,15 @@ jobs:
             adb logcat -c
             adb shell am start -n com.xrc.gram.beta/org.telegram.ui.LaunchActivity
             sleep 25
-            PID="$(adb shell ps -A | grep -m1 'xrc.gram.beta' | awk '{print $2}' || true)"
-            echo "app pid: ${PID:-none}"
+            adb shell ps -A > xrc-ps.txt || true
+            grep 'xrc.gram.beta' xrc-ps.txt || echo "no xrc.gram.beta line in ps output"
             adb shell screencap -p /sdcard/xrc-smoke.png || true
             adb pull /sdcard/xrc-smoke.png xrc-smoke.png || true
             adb logcat -d > xrc-logcat.txt || true
             if grep -E "FATAL EXCEPTION|Process: com.xrc.gram.beta" xrc-logcat.txt; then echo "CRASH DETECTED"; exit 1; fi
-            if [ -z "$PID" ]; then echo "APP NOT RUNNING AFTER LAUNCH"; exit 1; fi
-            adb shell dumpsys activity activities | grep -m1 -E "topResumedActivity|ResumedActivity" || true
+            if ! grep -q 'xrc.gram.beta' xrc-ps.txt; then echo "APP NOT RUNNING AFTER LAUNCH"; exit 1; fi
+            adb shell dumpsys activity activities > xrc-activity.txt || true
+            grep -E "topResumedActivity|ResumedActivity" xrc-activity.txt | head -n 1 || true
             echo "SMOKE TEST PASSED: app launched and stayed alive, no fatal crash in logcat"
 
       - name: Upload smoke evidence
@@ -189,6 +190,8 @@ jobs:
           path: |
             xrc-smoke.png
             xrc-logcat.txt
+            xrc-ps.txt
+            xrc-activity.txt
           if-no-files-found: ignore
 
   publish:
