@@ -1308,12 +1308,8 @@ patch(
     "org/telegram/ui/DialogsActivity.java",
     """            newVisibility = !onlySelfStories && getStoriesController().hasStories();
             onlySelfStories = getStoriesController().hasOnlySelfStories();""",
-    """            newVisibility = !onlySelfStories && getStoriesController().hasStories();
-            onlySelfStories = getStoriesController().hasOnlySelfStories();
-            if (org.telegram.messenger.XrcSettings.getBool("hide_stories", false)) {
-                newVisibility = false;
-                onlySelfStories = false;
-            }""",
+    """            newVisibility = !org.telegram.messenger.XrcSettings.getBool("hide_stories", false) && !onlySelfStories && getStoriesController().hasStories();
+            onlySelfStories = getStoriesController().hasOnlySelfStories() && !org.telegram.messenger.XrcSettings.getBool("hide_stories", false);""",
     "hide stories row",
 )
 patch(
