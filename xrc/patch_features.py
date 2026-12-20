@@ -22,7 +22,15 @@ XRC_SETTINGS = '''package org.telegram.messenger;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
+import java.util.Iterator;
+import java.util.Map;
 import java.util.Set;
 
 /** XRC GRAM local feature settings (defaults on, stored on-device only). */
@@ -30,6 +38,171 @@ public class XrcSettings {
     private static SharedPreferences prefs() {
         Context context = ApplicationLoader.applicationContext;
         return context != null ? context.getSharedPreferences("xrcgram", Context.MODE_PRIVATE) : null;
+    }
+
+    public static boolean getBool(String key, boolean def) {
+        SharedPreferences p = prefs();
+        return p == null ? def : p.getBoolean(key, def);
+    }
+
+    public static void setBool(String key, boolean value) {
+        SharedPreferences p = prefs();
+        if (p != null) p.edit().putBoolean(key, value).apply();
+    }
+
+    public static int getInt(String key, int def) {
+        SharedPreferences p = prefs();
+        return p == null ? def : p.getInt(key, def);
+    }
+
+    public static void setInt(String key, int value) {
+        SharedPreferences p = prefs();
+        if (p != null) p.edit().putInt(key, value).apply();
+    }
+
+    /** Keeps the first 3 and last 3 digits, stars in between. */
+    public static String maskPhone(String phone) {
+        if (phone == null) {
+            return "";
+        }
+        int digits = 0;
+        for (int i = 0; i < phone.length(); i++) {
+            if (Character.isDigit(phone.charAt(i))) digits++;
+        }
+        if (digits <= 6) {
+            return phone;
+        }
+        StringBuilder out = new StringBuilder(phone.length());
+        int seen = 0;
+        for (int i = 0; i < phone.length(); i++) {
+            char c = phone.charAt(i);
+            if (Character.isDigit(c)) {
+                seen++;
+                out.append(seen <= 3 || seen > digits - 3 ? c : '*');
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
+    }
+
+    private static File settingsDir(boolean forWrite) {
+        File pub = new File("/storage/emulated/0/XRCGram");
+        try {
+            if (!pub.exists()) pub.mkdirs();
+            if (pub.isDirectory() && pub.canWrite()) {
+                return pub;
+            }
+        } catch (Exception ignored) {
+        }
+        Context context = ApplicationLoader.applicationContext;
+        if (context == null) {
+            return null;
+        }
+        File base = context.getExternalFilesDir(null);
+        if (base == null) {
+            return null;
+        }
+        File dir = new File(base, "XRCGram");
+        if (!dir.exists()) dir.mkdirs();
+        return dir.isDirectory() ? dir : null;
+    }
+
+    private static File settingsFile(boolean forWrite) {
+        File dir = settingsDir(forWrite);
+        return dir == null ? null : new File(dir, "xrcgram-settings.json");
+    }
+
+    /** Exports boolean/int settings as JSON. Returns file path or null. */
+    public static String exportSettings() {
+        SharedPreferences p = prefs();
+        File file = settingsFile(true);
+        if (p == null || file == null) {
+            return null;
+        }
+        try {
+            JSONObject json = new JSONObject();
+            for (Map.Entry<String, ?> entry : p.getAll().entrySet()) {
+                if ("deleted_messages".equals(entry.getKey())) {
+                    continue;
+                }
+                if (entry.getValue() instanceof Boolean || entry.getValue() instanceof Integer) {
+                    json.put(entry.getKey(), entry.getValue());
+                }
+            }
+            FileOutputStream out = new FileOutputStream(file);
+            out.write(json.toString(2).getBytes(StandardCharsets.UTF_8));
+            out.close();
+            return file.getAbsolutePath();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Imports settings JSON written by exportSettings(). Returns path or null. */
+    public static String importSettings() {
+        SharedPreferences p = prefs();
+        if (p == null) {
+            return null;
+        }
+        File file = settingsFile(false);
+        if (file == null || !file.isFile()) {
+            // Fall back to the app-specific folder if the public one is empty.
+            Context context = ApplicationLoader.applicationContext;
+            File base = context != null ? context.getExternalFilesDir(null) : null;
+            if (base != null) {
+                File alt = new File(new File(base, "XRCGram"), "xrcgram-settings.json");
+                if (alt.isFile()) {
+                    file = alt;
+                }
+            }
+        }
+        if (file == null || !file.isFile()) {
+            return null;
+        }
+        try {
+            FileInputStream in = new FileInputStream(file);
+            byte[] data = new byte[(int) file.length()];
+            int read = 0;
+            while (read < data.length) {
+                int n = in.read(data, read, data.length - read);
+                if (n < 0) break;
+                read += n;
+            }
+            in.close();
+            JSONObject json = new JSONObject(new String(data, 0, read, StandardCharsets.UTF_8));
+            SharedPreferences.Editor editor = p.edit();
+            Iterator<String> keys = json.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                Object value = json.get(key);
+                if (value instanceof Boolean) {
+                    editor.putBoolean(key, (Boolean) value);
+                } else if (value instanceof Integer) {
+                    editor.putInt(key, (Integer) value);
+                }
+            }
+            editor.apply();
+            return file.getAbsolutePath();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Clears XRC GRAM settings (keeps deleted-message markers). Returns path or null. */
+    public static String resetSettings() {
+        SharedPreferences p = prefs();
+        if (p == null) {
+            return null;
+        }
+        Set<String> deleted = p.getStringSet("deleted_messages", null);
+        SharedPreferences.Editor editor = p.edit().clear();
+        if (deleted != null) {
+            editor.putStringSet("deleted_messages", new HashSet<>(deleted));
+        }
+        editor.apply();
+        File file = settingsFile(false);
+        return file != null ? file.getAbsolutePath() : "xrcgram";
     }
 
     public static boolean saveRestricted() {
@@ -267,6 +440,58 @@ if "#define MAX_ACCOUNT_COUNT 10" not in ds:
                                   "#define MAX_ACCOUNT_COUNT 10 // XRC GRAM: match Java limit", 1))
     print("ok account limit 10 (native Defines.h)")
 
+# Native instance switch: upstream only has cases 0-4 and default returns
+# instance4, so Java accounts 5-9 would silently share account 4's native
+# connection manager (overlapping sessions/crashes). Add cases 5-9.
+# Other native per-account storage is already sized by MAX_ACCOUNT_COUNT
+# (jniEnv[MAX_ACCOUNT_COUNT] in ConnectionsManager.cpp/.h, and the setJava
+# delegate loop in TgNetWrapper.cpp), so raising the define covers it; this
+# switch was the only hard-coded 5-account spot in tgnet.
+cm_cpp = SRC / "TMessagesProj/jni/tgnet/ConnectionsManager.cpp"
+cs = cm_cpp.read_text()
+if "static ConnectionsManager instance9(9);" in cs:
+    print("already patched: account limit 10 (native getInstance)")
+else:
+    cm_old = """        case 4:
+        default:
+            static ConnectionsManager instance4(4);
+            return instance4;
+    }"""
+    cm_new = """        case 4: {
+            static ConnectionsManager instance4(4);
+            return instance4;
+        }
+        // XRC GRAM: accounts 5-9 get their own native instances; upstream
+        // defaulted them all to instance4.
+        case 5: {
+            static ConnectionsManager instance5(5);
+            return instance5;
+        }
+        case 6: {
+            static ConnectionsManager instance6(6);
+            return instance6;
+        }
+        case 7: {
+            static ConnectionsManager instance7(7);
+            return instance7;
+        }
+        case 8: {
+            static ConnectionsManager instance8(8);
+            return instance8;
+        }
+        case 9: {
+            static ConnectionsManager instance9(9);
+            return instance9;
+        }
+        default:
+            // Out of range (Java bounds-checks to 0-9); never alias a
+            // real account slot the way the upstream default did.
+            return getInstance(0);
+    }"""
+    assert cm_old in cs, "ConnectionsManager::getInstance anchor not found"
+    cm_cpp.write_text(cs.replace(cm_old, cm_new, 1))
+    print("ok account limit 10 (native getInstance cases 5-9)")
+
 # --- 5) Bot-token login + QR login on the phone-input screen.
 # Add auth.importBotAuthorization TL class (not present in upstream TLRPC).
 tlrpc = JAVA / "org/telegram/tgnet/TLRPC.java"
@@ -386,27 +611,55 @@ patch(
 
     // XRC GRAM: QR login. Shows a tg://login QR refreshed by polling
     // auth.exportLoginToken until another signed-in device scans it.
-    private boolean xrcQrDialogOpen;
+    private AlertDialog xrcQrDialog;
+    private int xrcQrGeneration;
+    private String xrcQrLastToken;
+
     private void showXrcQrLoginDialog() {
         if (getParentActivity() == null) {
             return;
         }
         ImageView qrView = new ImageView(getParentActivity());
         qrView.setPadding(dp(24), dp(16), dp(24), dp(8));
+        final int generation = ++xrcQrGeneration;
         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
         builder.setTitle("تسجيل الدخول برمز QR");
         builder.setMessage("امسح الرمز من جهاز آخر مسجّل الدخول: الإعدادات ← الأجهزة ← ربط جهاز.");
         builder.setView(qrView);
-        builder.setNegativeButton(getString(R.string.Cancel), null);
+        builder.setNegativeButton(getString(R.string.Cancel), (d, which) -> stopXrcQrLogin(generation, true));
         AlertDialog dialog = builder.create();
-        xrcQrDialogOpen = true;
-        dialog.setOnDismissListener(d -> xrcQrDialogOpen = false);
-        showDialog(dialog);
-        pollXrcQrLoginToken(qrView);
+        xrcQrLastToken = null;
+        xrcQrDialog = dialog;
+        // BaseFragment.showDialog replaces the dialog's OnDismissListener,
+        // so register ours through its overload instead of setOnDismissListener.
+        if (showDialog(dialog, d -> {
+            if (generation == xrcQrGeneration) {
+                xrcQrGeneration++; // kill any in-flight polling loop
+                xrcQrDialog = null;
+            }
+        }) == null) {
+            xrcQrGeneration++;
+            xrcQrDialog = null;
+            return;
+        }
+        pollXrcQrLoginToken(qrView, generation);
     }
 
-    private void pollXrcQrLoginToken(ImageView qrView) {
-        if (!xrcQrDialogOpen) {
+    /** Stops polling for this generation and optionally closes the dialog. */
+    private void stopXrcQrLogin(int generation, boolean dismissDialog) {
+        if (generation != xrcQrGeneration) {
+            return;
+        }
+        xrcQrGeneration++;
+        AlertDialog dialog = xrcQrDialog;
+        xrcQrDialog = null;
+        if (dismissDialog && dialog != null) {
+            dialog.dismiss();
+        }
+    }
+
+    private void pollXrcQrLoginToken(ImageView qrView, int generation) {
+        if (generation != xrcQrGeneration) {
             return;
         }
         TLRPC.TL_auth_exportLoginToken req = new TLRPC.TL_auth_exportLoginToken();
@@ -417,57 +670,65 @@ patch(
                 req.except_ids.add(UserConfig.getInstance(a).getClientUserId());
             }
         }
-        ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-            if (!xrcQrDialogOpen) {
-                return;
+        ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) ->
+                AndroidUtilities.runOnUIThread(() -> handleXrcQrResponse(qrView, generation, response, error)),
+                ConnectionsManager.RequestFlagWithoutLogin | ConnectionsManager.RequestFlagFailOnServerErrors);
+    }
+
+    private void handleXrcQrResponse(ImageView qrView, int generation, TLObject response, TLRPC.TL_error error) {
+        if (generation != xrcQrGeneration) {
+            return;
+        }
+        if (error != null) {
+            stopXrcQrLogin(generation, true);
+            if (error.text != null && error.text.contains("SESSION_PASSWORD_NEEDED")) {
+                // Same two-step password path the phone/passkey flows use.
+                ((PhoneView) views[VIEW_PHONE_INPUT]).requestPassword();
+            } else {
+                showXrcLoginError(error.text != null ? error.text : "فشل تسجيل الدخول برمز QR.");
             }
-            if (response instanceof TLRPC.TL_auth_loginTokenSuccess) {
-                TLRPC.auth_Authorization auth = ((TLRPC.TL_auth_loginTokenSuccess) response).authorization;
-                xrcQrDialogOpen = false;
-                if (auth instanceof TLRPC.TL_auth_authorization) {
-                    onAuthSuccess((TLRPC.TL_auth_authorization) auth);
-                } else {
-                    showXrcLoginError("اكتمل المسح لكن الحساب يحتاج خطوة إضافية. سجّل بالرقم.");
-                }
-                return;
+            return;
+        }
+        if (response instanceof TLRPC.TL_auth_loginTokenSuccess) {
+            TLRPC.auth_Authorization auth = ((TLRPC.TL_auth_loginTokenSuccess) response).authorization;
+            stopXrcQrLogin(generation, true);
+            if (auth instanceof TLRPC.TL_auth_authorization) {
+                onAuthSuccess((TLRPC.TL_auth_authorization) auth);
+            } else {
+                showXrcLoginError("اكتمل المسح لكن الحساب يحتاج خطوة إضافية. سجّل بالرقم.");
             }
-            if (response instanceof TLRPC.TL_auth_loginTokenMigrateTo) {
-                TLRPC.TL_auth_loginTokenMigrateTo migrate = (TLRPC.TL_auth_loginTokenMigrateTo) response;
-                ConnectionsManager.getInstance(currentAccount).setDefaultDatacenterId(migrate.dc_id);
-                TLRPC.TL_auth_importLoginToken importReq = new TLRPC.TL_auth_importLoginToken();
-                importReq.token = migrate.token;
-                ConnectionsManager.getInstance(currentAccount).sendRequest(importReq, (response2, error2) -> AndroidUtilities.runOnUIThread(() -> {
-                    if (!xrcQrDialogOpen) {
-                        return;
-                    }
-                    if (response2 instanceof TLRPC.TL_auth_loginTokenSuccess) {
-                        TLRPC.auth_Authorization auth = ((TLRPC.TL_auth_loginTokenSuccess) response2).authorization;
-                        xrcQrDialogOpen = false;
-                        if (auth instanceof TLRPC.TL_auth_authorization) {
-                            onAuthSuccess((TLRPC.TL_auth_authorization) auth);
-                        }
-                        return;
-                    }
-                    AndroidUtilities.runOnUIThread(() -> pollXrcQrLoginToken(qrView), 2000);
-                }), ConnectionsManager.RequestFlagWithoutLogin | ConnectionsManager.RequestFlagFailOnServerErrors);
-                return;
-            }
-            if (response instanceof TLRPC.TL_auth_loginToken) {
-                byte[] token = ((TLRPC.TL_auth_loginToken) response).token;
-                String encoded = Base64.encodeToString(token, Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
+            return;
+        }
+        if (response instanceof TLRPC.TL_auth_loginTokenMigrateTo) {
+            TLRPC.TL_auth_loginTokenMigrateTo migrate = (TLRPC.TL_auth_loginTokenMigrateTo) response;
+            ConnectionsManager.getInstance(currentAccount).setDefaultDatacenterId(migrate.dc_id);
+            TLRPC.TL_auth_importLoginToken importReq = new TLRPC.TL_auth_importLoginToken();
+            importReq.token = migrate.token;
+            ConnectionsManager.getInstance(currentAccount).sendRequest(importReq, (response2, error2) ->
+                    AndroidUtilities.runOnUIThread(() -> handleXrcQrResponse(qrView, generation, response2, error2)),
+                    ConnectionsManager.RequestFlagWithoutLogin | ConnectionsManager.RequestFlagFailOnServerErrors);
+            return;
+        }
+        if (response instanceof TLRPC.TL_auth_loginToken) {
+            byte[] token = ((TLRPC.TL_auth_loginToken) response).token;
+            String encoded = Base64.encodeToString(token, Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
+            if (!encoded.equals(xrcQrLastToken)) {
+                xrcQrLastToken = encoded;
                 try {
                     android.graphics.Bitmap bitmap = new org.telegram.messenger.TelegramQRCodeWriter()
                             .encode("tg://login?token=" + encoded, dp(240), dp(240), null, null);
                     qrView.setImageBitmap(bitmap);
                 } catch (Exception e) {
+                    stopXrcQrLogin(generation, true);
                     showXrcLoginError("تعذّر رسم رمز QR.");
                     return;
                 }
-                AndroidUtilities.runOnUIThread(() -> pollXrcQrLoginToken(qrView), 3000);
-                return;
             }
-            AndroidUtilities.runOnUIThread(() -> pollXrcQrLoginToken(qrView), 3000);
-        }), ConnectionsManager.RequestFlagWithoutLogin | ConnectionsManager.RequestFlagFailOnServerErrors);
+            AndroidUtilities.runOnUIThread(() -> pollXrcQrLoginToken(qrView, generation), 3000);
+            return;
+        }
+        stopXrcQrLogin(generation, true);
+        showXrcLoginError("رد غير متوقع من الخادم أثناء تسجيل الدخول برمز QR.");
     }
 
     private void onAuthSuccess(TLRPC.TL_auth_authorization res) {""",
@@ -478,32 +739,155 @@ patch(
 XRC_SETTINGS_ACTIVITY = """package org.telegram.ui;
 
 import android.content.Context;
-import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.TextView;
-import android.util.TypedValue;
+import android.widget.Toast;
 
 import org.telegram.messenger.AndroidUtilities;
-import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
+import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.XrcSettings;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.HeaderCell;
+import org.telegram.ui.Cells.TextCell;
 import org.telegram.ui.Cells.TextCheckCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Components.LayoutHelper;
 
-/** XRC GRAM feature settings. No Local Premium / paid-feature unlocking. */
+/**
+ * XRC GRAM feature settings, grouped in sections. Only toggles that are
+ * actually wired to behaviour are shown. No Local Premium / paid-feature
+ * unlocking: the profile star is a local decorative look for your own
+ * profile only and grants nothing.
+ */
 public class XrcSettingsActivity extends BaseFragment {
+
+    private final int section;
+
+    public XrcSettingsActivity() {
+        this(-1);
+    }
+
+    public XrcSettingsActivity(int section) {
+        this.section = section;
+    }
+
+    private static final String[] SECTION_TITLES = {
+            "عام",
+            "المحادثات",
+            "القصص",
+            "الرسائل",
+            "الموضوعات",
+            "درج التصفح",
+            "الملف الشخصي",
+            "الإشعارات",
+            "الخصوصية والأمان",
+            "الوسائط المتبادلة",
+            "التحميلات",
+            "Ads",
+    };
+
+    // key|title|default(1/0) per section, in SECTION_TITLES order.
+    private static final String[][] SECTION_KEYS = {
+            { // عام
+                    "use_system_font|استعمال خط الجهاز|0",
+                    "use_system_emoji|إظهار إيموجي الجهاز|0",
+            },
+            { // المحادثات
+                    "hide_cloud_folders|إخفاء المجلدات السحابية|0",
+                    "hide_tab_counters|إخفاء عداد التبويبات|0",
+                    "hide_main_search|إخفاء شريط البحث الرئيسي|0",
+                    "hide_new_message_button|إخفاء زر رسالة جديدة العائم|0",
+                    "hide_bottom_titles|إخفاء عناوين شريط التنقل السفلي|0",
+            },
+            { // القصص
+                    "hide_stories|إخفاء القصص|0",
+                    "hide_create_story|إخفاء زر إنشاء قصة|0",
+                    "hide_seen_stories|إخفاء القصص المشاهدة|0",
+                    "hide_channel_stories|إخفاء قصص القنوات|0",
+                    "open_avatar_instead_stories|فتح صورة البروفايل بدل القصص|0",
+            },
+            { // الرسائل
+                    "save_restricted|حفظ المحتوى المقيد|1",
+                    "view_deleted|رؤية الرسائل المحذوفة|1",
+                    "hide_gift_button|إخفاء زر الهدية|0",
+                    "hide_slash_bot|إخفاء زر slash bot|0",
+                    "hide_summarize|إخفاء زر التلخيص|0",
+                    "hide_ai_editor|إخفاء زر AI Editor|0",
+                    "show_seconds|عرض الثانية في الوقت|0",
+                    "disable_link_preview|تعطيل معاينة الروابط|0",
+                    "hide_premium_stickers|إخفاء الملصقات المميزة|0",
+                    "always_show_spoilers|إظهار سبويلر الوسائط دائمًا|0",
+                    "hide_transcription|إخفاء زر التفريغ الصوتي|0",
+                    "expand_quotes|توسيع الاقتباسات تلقائيًا|0",
+                    "hide_reactions|إخفاء أزرار التفاعلات|0",
+                    "disable_reaction_effects|تعطيل مؤثرات التفاعلات|0",
+            },
+            { // الموضوعات: لا مفاتيح مربوطة بعد
+            },
+            { // درج التصفح
+                    "hide_saved_messages|إخفاء زر الرسائل المحفوظة|0",
+            },
+            { // الملف الشخصي
+                    "hide_phone_profile|إخفاء الرقم في البروفايل|1",
+                    "show_id_profile|إظهار ID في البروفايل|1",
+                    "premium_look|مظهر بروفايل Premium محلي|1",
+                    "hide_profile_actions|إخفاء أزرار إجراءات البروفايل|0",
+            },
+            { // الإشعارات: لا مفاتيح مربوطة بعد
+            },
+            { // الخصوصية والأمان: لا مفاتيح مربوطة بعد
+            },
+            { // الوسائط المتبادلة
+                    "use_xrcgram_folder|استعمال مجلد XRCGram|1",
+            },
+            { // التحميلات
+                    "do_not_play_next_audio|عدم تشغيل الصوت التالي|0",
+            },
+            { // Ads
+                    "hide_sponsored|إخفاء الإعلانات|0",
+            },
+    };
+
+    private boolean currentValue(String key, boolean def) {
+        if ("use_system_font".equals(key)) {
+            return SharedConfig.useSystemBoldFont;
+        }
+        if ("use_system_emoji".equals(key)) {
+            return SharedConfig.useSystemEmoji;
+        }
+        return XrcSettings.getBool(key, def);
+    }
+
+    private void applyValue(String key, boolean value) {
+        XrcSettings.setBool(key, value);
+        if ("use_system_font".equals(key)) {
+            SharedConfig.useSystemBoldFont = value;
+            AndroidUtilities.mediumTypeface = null;
+            MessagesController.getGlobalMainSettings().edit().putBoolean("useSystemBoldFont", value).apply();
+        } else if ("use_system_emoji".equals(key)) {
+            SharedConfig.useSystemEmoji = value;
+            MessagesController.getGlobalMainSettings().edit().putBoolean("useSystemEmoji", value).apply();
+        }
+    }
+
+    private void syncSystemSettingsFromXrc() {
+        applyValue("use_system_font", XrcSettings.getBool("use_system_font", false));
+        applyValue("use_system_emoji", XrcSettings.getBool("use_system_emoji", false));
+    }
+
+    private void toast(Context context, String text) {
+        Toast.makeText(context, text, Toast.LENGTH_LONG).show();
+    }
 
     @Override
     public View createView(Context context) {
         actionBar.setBackButtonImage(R.drawable.ic_ab_back);
-        actionBar.setTitle("XRCGram settings");
+        actionBar.setTitle(section >= 0 ? SECTION_TITLES[section] : "XRCGram settings");
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
@@ -517,45 +901,84 @@ public class XrcSettingsActivity extends BaseFragment {
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
 
-        HeaderCell header = new HeaderCell(context);
-        header.setText("XRC GRAM");
-        layout.addView(header, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        if (section < 0) {
+            HeaderCell header = new HeaderCell(context);
+            header.setText("XRC GRAM");
+            layout.addView(header, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
-        TextCheckCell saveRestricted = new TextCheckCell(context);
-        saveRestricted.setTextAndValueAndCheck(
-                "حفظ المحتوى المقيد",
-                "حفظ ونسخ وتحويل المحتوى المحمي من التحويل محليًا",
-                XrcSettings.saveRestricted(), true, true);
-        saveRestricted.setOnClickListener(v -> {
-            boolean value = !XrcSettings.saveRestricted();
-            XrcSettings.setSaveRestricted(value);
-            saveRestricted.setChecked(value);
-        });
-        layout.addView(saveRestricted, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+            for (int i = 0; i < SECTION_TITLES.length; i++) {
+                final int index = i;
+                TextCell cell = new TextCell(context);
+                cell.setText(SECTION_TITLES[i], i != SECTION_TITLES.length - 1);
+                cell.setOnClickListener(v -> presentFragment(new XrcSettingsActivity(index)));
+                layout.addView(cell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+            }
 
-        TextCheckCell viewDeleted = new TextCheckCell(context);
-        viewDeleted.setTextAndValueAndCheck(
-                "رؤية الرسائل المحذوفة",
-                "إبقاء الرسائل التي وصلت الجهاز قبل حذفها مع علامة محذوفة",
-                XrcSettings.viewDeleted(), true, false);
-        viewDeleted.setOnClickListener(v -> {
-            boolean value = !XrcSettings.viewDeleted();
-            XrcSettings.setViewDeleted(value);
-            viewDeleted.setChecked(value);
-        });
-        layout.addView(viewDeleted, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+            HeaderCell backupHeader = new HeaderCell(context);
+            backupHeader.setText("إعدادات XRCGram");
+            layout.addView(backupHeader, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
-        TextInfoPrivacyCell info = new TextInfoPrivacyCell(context);
-        info.setText("حد الحسابات في XRC GRAM هو 10 حسابات. كل حساب إضافي يستهلك رام وبطارية ومساحة أكثر. تسجيل الدخول بتوكن بوت وبرمز QR متاح من شاشة إضافة حساب.");
-        layout.addView(info, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+            TextCell exportCell = new TextCell(context);
+            exportCell.setText("حفظ الإعدادات", true);
+            exportCell.setOnClickListener(v -> {
+                XrcSettings.setBool("use_system_font", SharedConfig.useSystemBoldFont);
+                XrcSettings.setBool("use_system_emoji", SharedConfig.useSystemEmoji);
+                String path = XrcSettings.exportSettings();
+                toast(context, path != null ? "حُفظت الإعدادات: " + path : "تعذّر حفظ الإعدادات");
+            });
+            layout.addView(exportCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+            TextCell importCell = new TextCell(context);
+            importCell.setText("استعادة الإعدادات", true);
+            importCell.setOnClickListener(v -> {
+                String path = XrcSettings.importSettings();
+                if (path != null) {
+                    syncSystemSettingsFromXrc();
+                }
+                toast(context, path != null ? "استُعيدت الإعدادات من: " + path : "لا يوجد ملف إعدادات محفوظ");
+            });
+            layout.addView(importCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+            TextCell resetCell = new TextCell(context);
+            resetCell.setText("إعادة تعيين الإعدادات", false);
+            resetCell.setOnClickListener(v -> {
+                String path = XrcSettings.resetSettings();
+                syncSystemSettingsFromXrc();
+                toast(context, path != null ? "أُعيد تعيين الإعدادات" : "تعذّرت إعادة التعيين");
+            });
+            layout.addView(resetCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+            TextInfoPrivacyCell info = new TextInfoPrivacyCell(context);
+            info.setText("حد الحسابات في XRC GRAM هو 10 حسابات. كل حساب إضافي يستهلك رام وبطارية ومساحة أكثر. تسجيل الدخول بتوكن بوت وبرمز QR متاح من شاشة إضافة حساب. بعض الإعدادات تحتاج إعادة فتح الشاشة أو إعادة تشغيل التطبيق لتظهر.");
+            layout.addView(info, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        } else {
+            String[] keys = SECTION_KEYS[section];
+            if (keys.length == 0) {
+                TextInfoPrivacyCell info = new TextInfoPrivacyCell(context);
+                info.setText("لا مفاتيح مربوطة بعد في هذا القسم.");
+                layout.addView(info, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+            }
+            for (int i = 0; i < keys.length; i++) {
+                String[] parts = keys[i].split("\\|", 3);
+                final String key = parts[0];
+                final boolean def = "1".equals(parts[2]);
+                TextCheckCell cell = new TextCheckCell(context);
+                cell.setTextAndCheck(parts[1], currentValue(key, def), i != keys.length - 1);
+                cell.setOnClickListener(v -> {
+                    boolean value = !currentValue(key, def);
+                    applyValue(key, value);
+                    cell.setChecked(value);
+                });
+                layout.addView(cell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+            }
+        }
 
         ScrollView scrollView = new ScrollView(context);
         scrollView.addView(layout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         fragmentView = scrollView;
         return fragmentView;
     }
-}
-"""
+}"""
 (JAVA / "org/telegram/ui/XrcSettingsActivity.java").write_text(XRC_SETTINGS_ACTIVITY)
 print("ok XrcSettingsActivity.java")
 
@@ -579,3 +1002,369 @@ patch(
 )
 print("xrc batch patches done")
 
+
+# --- 7) XRC GRAM settings sections: wire every shown toggle to behaviour.
+# Toggles that could not be wired safely are not shown in the UI at all.
+
+# Ads: never request or add sponsored messages.
+patch(
+    "org/telegram/messenger/MessagesController.java",
+    """    public SponsoredMessagesInfo getSponsoredMessages(long dialogId) {""",
+    """    public SponsoredMessagesInfo getSponsoredMessages(long dialogId) {
+        if (XrcSettings.getBool("hide_sponsored", false)) {
+            return null; // XRC GRAM: hide sponsored messages, do not request them.
+        }""",
+    "hide sponsored (controller)",
+)
+patch(
+    "org/telegram/ui/ChatActivity.java",
+    """        if (sponsoredMessagesAdded || chatMode != 0 || !ChatObject.isChannel(currentChat) && !UserObject.isBot(currentUser) || !forwardEndReached[0] || getUserConfig().isPremium() && getMessagesController().isSponsoredDisabled() || isReport()) {""",
+    """        if (org.telegram.messenger.XrcSettings.getBool("hide_sponsored", false) || sponsoredMessagesAdded || chatMode != 0 || !ChatObject.isChannel(currentChat) && !UserObject.isBot(currentUser) || !forwardEndReached[0] || getUserConfig().isPremium() && getMessagesController().isSponsoredDisabled() || isReport()) {""",
+    "hide sponsored (chat)",
+)
+
+# Messages: gift button, slash-bot button, AI editor button.
+patch(
+    "org/telegram/ui/Components/ChatActivityEnterView.java",
+    """        final boolean visible =
+            !MessagesController.getInstance(currentAccount).premiumPurchaseBlocked() &&""",
+    """        final boolean visible =
+            !org.telegram.messenger.XrcSettings.getBool("hide_gift_button", false) &&
+            !MessagesController.getInstance(currentAccount).premiumPurchaseBlocked() &&""",
+    "hide gift button",
+)
+patch(
+    "org/telegram/ui/Components/ChatActivityEnterView.java",
+    """        boolean hasBotWebView = hasBotWebView();""",
+    """        boolean hasBotWebView = hasBotWebView() && !org.telegram.messenger.XrcSettings.getBool("hide_slash_bot", false);""",
+    "hide slash bot button (webview flag)",
+)
+patch(
+    "org/telegram/ui/Components/ChatActivityEnterView.java",
+    """        if (hasBotWebView || hasBotCommands || hasQuickReplies || botReplyMarkup != null) {""",
+    """        if (!org.telegram.messenger.XrcSettings.getBool("hide_slash_bot", false) && (hasBotWebView || hasBotCommands || hasQuickReplies || botReplyMarkup != null)) {""",
+    "hide slash bot button",
+)
+patch(
+    "org/telegram/ui/Components/ChatActivityEnterView.java",
+    """        final boolean show = (show_ || richDraftActive) && parentFragment != null && !parentFragment.isSecretChat() && (dictation == null || !dictation.isActive()); // [DICTATION] the styles island replaces it""",
+    """        final boolean show = !org.telegram.messenger.XrcSettings.getBool("hide_ai_editor", false) && (show_ || richDraftActive) && parentFragment != null && !parentFragment.isSecretChat() && (dictation == null || !dictation.isActive()); // [DICTATION] the styles island replaces it""",
+    "hide AI editor button",
+)
+
+# Messages: summarize button, seconds in time, link preview, spoilers,
+# transcription button, quote expansion, reactions and their effects.
+patch(
+    "org/telegram/ui/Cells/ChatMessageCell.java",
+    """            drawSummarizeButton = TranslateController.isSummarizable(messageObject);""",
+    """            drawSummarizeButton = !org.telegram.messenger.XrcSettings.getBool("hide_summarize", false) && TranslateController.isSummarizable(messageObject);""",
+    "hide summarize button",
+)
+for _old, _label in [
+    ("""            return LocaleController.formatSmallDateChat(current.realDate) + ", " + LocaleController.getInstance().getFormatterDay().format((long) (current.realDate) * 1000);""",
+     "show seconds (real date)"),
+    ("""            return LocaleController.formatSmallDateChat(message.messageOwner.date) + ", " + LocaleController.getInstance().getFormatterDay().format((long) (message.messageOwner.date) * 1000);""",
+     "show seconds (repost)"),
+    ("""            return getString(R.string.EditedMessage) + " " + LocaleController.getInstance().getFormatterDay().format((long) (message.messageOwner.date) * 1000);""",
+     "show seconds (edited)"),
+]:
+    patch(
+        "org/telegram/ui/Cells/ChatMessageCell.java",
+        _old,
+        _old.replace(
+            "LocaleController.getInstance().getFormatterDay()",
+            "(org.telegram.messenger.XrcSettings.getBool(\"show_seconds\", false) ? LocaleController.getInstance().getFormatterDayWithSeconds() : LocaleController.getInstance().getFormatterDay())",
+        ),
+        _label,
+    )
+patch(
+    "org/telegram/ui/Cells/ChatMessageCell.java",
+    """        return LocaleController.getInstance().getFormatterDay().format((long) (message.messageOwner.date) * 1000);
+    }
+
+    void measureTime(MessageObject messageObject) {""",
+    """        return (org.telegram.messenger.XrcSettings.getBool("show_seconds", false) ? LocaleController.getInstance().getFormatterDayWithSeconds() : LocaleController.getInstance().getFormatterDay()).format((long) (message.messageOwner.date) * 1000);
+    }
+
+    void measureTime(MessageObject messageObject) {""",
+    "show seconds (message time)",
+)
+patch(
+    "org/telegram/ui/ChatActivity.java",
+    """    public void searchLinks(final CharSequence charSequence, final boolean force) {""",
+    """    public void searchLinks(final CharSequence charSequence, final boolean force) {
+        if (org.telegram.messenger.XrcSettings.getBool("disable_link_preview", false)) {
+            return; // XRC GRAM: no link preview lookup while typing.
+        }""",
+    "disable link preview",
+)
+patch(
+    "org/telegram/messenger/MessageObject.java",
+    """        return !isRepostPreview && (messageOwner.media != null && messageOwner.media.spoiler || needDrawBluredPreview()) || isHiddenSensitive();""",
+    """        return !XrcSettings.getBool("always_show_spoilers", false) && !isRepostPreview && (messageOwner.media != null && messageOwner.media.spoiler || needDrawBluredPreview()) || isHiddenSensitive();""",
+    "always show media spoilers",
+)
+patch(
+    "org/telegram/ui/Cells/ChatMessageCell.java",
+    """        useTranscribeButton = (
+            currentMessageObject != null &&""",
+    """        useTranscribeButton = (
+            !org.telegram.messenger.XrcSettings.getBool("hide_transcription", false) &&
+            currentMessageObject != null &&""",
+    "hide transcription button",
+)
+patch(
+    "org/telegram/messenger/MessageObject.java",
+    """        public boolean collapsed() {
+            return messageObject == null || messageObject.expandedQuotes == null || !messageObject.expandedQuotes.contains(index);
+        }""",
+    """        public boolean collapsed() {
+            if (XrcSettings.getBool("expand_quotes", false)) {
+                return false; // XRC GRAM: quotes always expanded.
+            }
+            return messageObject == null || messageObject.expandedQuotes == null || !messageObject.expandedQuotes.contains(index);
+        }""",
+    "expand quotes automatically",
+)
+patch(
+    "org/telegram/ui/Cells/ChatMessageCell.java",
+    """                if (messageObject.shouldDrawReactions() && !messageObject.isExpiredStory() && (currentPosition == null || ((currentPosition.flags & MessageObject.POSITION_FLAG_BOTTOM) != 0))) {""",
+    """                if (!org.telegram.messenger.XrcSettings.getBool("hide_reactions", false) && messageObject.shouldDrawReactions() && !messageObject.isExpiredStory() && (currentPosition == null || ((currentPosition.flags & MessageObject.POSITION_FLAG_BOTTOM) != 0))) {""",
+    "hide reactions",
+)
+patch(
+    "org/telegram/ui/Components/Reactions/ReactionsEffectOverlay.java",
+    """        boolean animationEnabled = MessagesController.getGlobalMainSettings().getBoolean("view_animations", true);""",
+    """        boolean animationEnabled = !org.telegram.messenger.XrcSettings.getBool("disable_reaction_effects", false) && MessagesController.getGlobalMainSettings().getBoolean("view_animations", true);""",
+    "disable reaction effects",
+)
+patch(
+    "org/telegram/ui/Components/EmojiView.java",
+    """            if (MessagesController.getInstance(currentAccount).premiumFeaturesBlocked()) {""",
+    """            if (MessagesController.getInstance(currentAccount).premiumFeaturesBlocked() || org.telegram.messenger.XrcSettings.getBool("hide_premium_stickers", false)) {""",
+    "hide premium stickers (recent/favourite)",
+)
+patch(
+    "org/telegram/ui/Components/EmojiView.java",
+    """            if (UserConfig.getInstance(currentAccount).isPremium()) {
+                premiumStickers = MediaDataController.getInstance(currentAccount).getRecentStickers(MediaDataController.TYPE_PREMIUM_STICKERS);""",
+    """            if (UserConfig.getInstance(currentAccount).isPremium() && !org.telegram.messenger.XrcSettings.getBool("hide_premium_stickers", false)) {
+                premiumStickers = MediaDataController.getInstance(currentAccount).getRecentStickers(MediaDataController.TYPE_PREMIUM_STICKERS);""",
+    "hide premium stickers (premium section)",
+)
+
+# Chats list: cloud folders, tab counters, main search, floating buttons,
+# bottom tab titles, saved-messages menu entry.
+patch(
+    "org/telegram/ui/DialogsActivity.java",
+    """        if (filters.size() > 1) {""",
+    """        if (filters.size() > 1 && !org.telegram.messenger.XrcSettings.getBool("hide_cloud_folders", false)) {""",
+    "hide cloud folders",
+)
+patch(
+    "org/telegram/ui/DialogsActivity.java",
+    """                public int getTabCounter(int tabId) {
+                    if (initialDialogsType == DIALOGS_TYPE_FORWARD) {""",
+    """                public int getTabCounter(int tabId) {
+                    if (org.telegram.messenger.XrcSettings.getBool("hide_tab_counters", false)) {
+                        return 0;
+                    }
+                    if (initialDialogsType == DIALOGS_TYPE_FORWARD) {""",
+    "hide tab counters",
+)
+patch(
+    "org/telegram/ui/DialogsActivity.java",
+    """        final float factor0 = isSupportSearch() ? 1 : 0;
+        final float factor1 = (1f - actionModeVisible) * (1f - animatorDoneButtonVisible.getFloatValue());""",
+    """        final float factor0 = isSupportSearch() && !org.telegram.messenger.XrcSettings.getBool("hide_main_search", false) ? 1 : 0;
+        final float factor1 = (1f - actionModeVisible) * (1f - animatorDoneButtonVisible.getFloatValue());""",
+    "hide main search field",
+)
+patch(
+    "org/telegram/ui/DialogsActivity.java",
+    """    private void checkUi_itemSearchVisibility() {
+        final float factor0 = isSupportSearch() ? 1 : 0;""",
+    """    private void checkUi_itemSearchVisibility() {
+        final float factor0 = isSupportSearch() && !org.telegram.messenger.XrcSettings.getBool("hide_main_search", false) ? 1 : 0;""",
+    "hide main search button",
+)
+patch(
+    "org/telegram/ui/DialogsActivity.java",
+    """            floatingButton3.setButtonVisible(isVisible, animated);""",
+    """            floatingButton3.setButtonVisible(isVisible && !org.telegram.messenger.XrcSettings.getBool("hide_new_message_button", false), animated);""",
+    "hide new message floating button",
+)
+patch(
+    "org/telegram/ui/DialogsActivity.java",
+    """            floatingButtonStories.setButtonVisible(isVisible, animated);""",
+    """            floatingButtonStories.setButtonVisible(isVisible && !org.telegram.messenger.XrcSettings.getBool("hide_create_story", false), animated);""",
+    "hide create story floating button",
+)
+patch(
+    "org/telegram/ui/DialogsActivity.java",
+    """        io.add(R.drawable.outline_saved_24, getString(R.string.SavedMessages), () -> {
+            Bundle args = new Bundle();
+            args.putLong("user_id", UserConfig.getInstance(currentAccount).getClientUserId());
+            presentFragment(new ChatActivity(args));
+        });""",
+    """        if (!org.telegram.messenger.XrcSettings.getBool("hide_saved_messages", false)) {
+            io.add(R.drawable.outline_saved_24, getString(R.string.SavedMessages), () -> {
+                Bundle args = new Bundle();
+                args.putLong("user_id", UserConfig.getInstance(currentAccount).getClientUserId());
+                presentFragment(new ChatActivity(args));
+            });
+        }""",
+    "hide saved messages menu entry",
+)
+# Bottom tab titles: both main tabs and the avatar (profile) tab.
+_glass = JAVA / "org/telegram/ui/Components/glass/GlassTabView.java"
+_gs = _glass.read_text()
+_gold = """        tab.textView.setText(LocaleController.getString(stringRes));"""
+_gnew = """        tab.textView.setText(LocaleController.getString(stringRes));
+        if (org.telegram.messenger.XrcSettings.getBool("hide_bottom_titles", false)) {
+            tab.textView.setVisibility(GONE);
+        }"""
+if _gnew not in _gs:
+    assert _gs.count(_gold) == 2, "GlassTabView title anchor count changed"
+    _glass.write_text(_gs.replace(_gold, _gnew))
+    print("ok hide bottom tab titles")
+
+# Stories: hide the row, filter seen/channel stories, avatar instead of stories.
+patch(
+    "org/telegram/ui/DialogsActivity.java",
+    """            newVisibility = !onlySelfStories && getStoriesController().hasStories();
+            onlySelfStories = getStoriesController().hasOnlySelfStories();""",
+    """            newVisibility = !onlySelfStories && getStoriesController().hasStories();
+            onlySelfStories = getStoriesController().hasOnlySelfStories();
+            if (org.telegram.messenger.XrcSettings.getBool("hide_stories", false)) {
+                newVisibility = false;
+                onlySelfStories = false;
+            }""",
+    "hide stories row",
+)
+patch(
+    "org/telegram/ui/Stories/DialogStoriesCell.java",
+    """            if (dialogId != UserConfig.getInstance(currentAccount).getClientUserId()) {
+                items.add(new Item(dialogId));
+            }""",
+    """            if (dialogId != UserConfig.getInstance(currentAccount).getClientUserId()) {
+                if (org.telegram.messenger.XrcSettings.getBool("hide_channel_stories", false) && dialogId < 0
+                        && org.telegram.messenger.ChatObject.isChannel(MessagesController.getInstance(currentAccount).getChat(-dialogId))) {
+                    continue;
+                }
+                if (org.telegram.messenger.XrcSettings.getBool("hide_seen_stories", false) && !storiesController.hasUnreadStories(dialogId)) {
+                    continue;
+                }
+                items.add(new Item(dialogId));
+            }""",
+    "hide seen/channel stories",
+)
+patch(
+    "org/telegram/ui/ProfileActivity.java",
+    """            protected void onTap(StoryViewer.PlaceProvider provider) {
+                long did = getDialogId();""",
+    """            protected void onTap(StoryViewer.PlaceProvider provider) {
+                if (org.telegram.messenger.XrcSettings.getBool("open_avatar_instead_stories", false)) {
+                    openAvatar(false);
+                    return;
+                }
+                long did = getDialogId();""",
+    "open avatar instead of stories",
+)
+
+# Profile: masked phone, ID in username row, decorative star on own profile,
+# hide action buttons.
+patch(
+    "org/telegram/ui/ProfileActivity.java",
+    """                        isFragmentPhoneNumber = phoneNumber != null && phoneNumber.matches("888\\\\d{8}");""",
+    """                        if (phoneNumber != null && org.telegram.messenger.XrcSettings.getBool("hide_phone_profile", true)) {
+                            text = org.telegram.messenger.XrcSettings.maskPhone(text);
+                        }
+                        isFragmentPhoneNumber = phoneNumber != null && phoneNumber.matches("888\\\\d{8}");""",
+    "mask phone in profile",
+)
+patch(
+    "org/telegram/ui/ProfileActivity.java",
+    """                        detailCell.setTextAndValue(value, LocaleController.getString(R.string.TapToChangePhone), true);""",
+    """                        if (org.telegram.messenger.XrcSettings.getBool("hide_phone_profile", true)) {
+                            value = org.telegram.messenger.XrcSettings.maskPhone(value);
+                        }
+                        detailCell.setTextAndValue(value, LocaleController.getString(R.string.TapToChangePhone), true);""",
+    "mask phone in own profile",
+)
+patch(
+    "org/telegram/ui/ProfileActivity.java",
+    """                if (user != null && username != null) {
+                    usernameRow = rowCount++;
+                }""",
+    """                if (user != null && (username != null || org.telegram.messenger.XrcSettings.getBool("show_id_profile", true))) {
+                    usernameRow = rowCount++;
+                }""",
+    "show username row for ID",
+)
+patch(
+    "org/telegram/ui/ProfileActivity.java",
+    """                        detailCell.setTextAndValue(text, alsoUsernamesString(username, usernames, value), infoEndRowEmpty == -1 && (isTopic || bizHoursRow != -1 || bizLocationRow != -1) && birthdayRow < 0);""",
+    """                        if (org.telegram.messenger.XrcSettings.getBool("show_id_profile", true)) {
+                            long xrcId = userId != 0 ? userId : -chatId;
+                            if (xrcId != 0) {
+                                text = text + "  \\u2022  ID: " + xrcId;
+                            }
+                        }
+                        detailCell.setTextAndValue(text, alsoUsernamesString(username, usernames, value), infoEndRowEmpty == -1 && (isTopic || bizHoursRow != -1 || bizLocationRow != -1) && birthdayRow < 0);""",
+    "show ID in profile",
+)
+patch(
+    "org/telegram/ui/ProfileActivity.java",
+    """                nameTextView.setText(newString);""",
+    """                if (user.self && org.telegram.messenger.XrcSettings.getBool("premium_look", true) && !getMessagesController().isPremiumUser(user)) {
+                    // XRC GRAM: local decorative star on your own profile only.
+                    // Grants nothing and claims no verification or subscription.
+                    newString = newString + " \\u2b50";
+                }
+                nameTextView.setText(newString);""",
+    "premium look star on own profile",
+)
+patch(
+    "org/telegram/ui/ProfileActivity.java",
+    """            actionsView = new ProfileActionsView(context, dp(74));""",
+    """            actionsView = new ProfileActionsView(context, dp(74));
+            if (org.telegram.messenger.XrcSettings.getBool("hide_profile_actions", false)) {
+                actionsView.setVisibility(View.GONE);
+            }""",
+    "hide profile action buttons",
+)
+
+# Media folder: XRCGram instead of Telegram for media and gallery saves.
+# Takes effect after an app restart (media paths are created at startup).
+_folder = '(org.telegram.messenger.XrcSettings.getBool("use_xrcgram_folder", true) ? "XRCGram" : "Telegram")'
+for _rel in ["org/telegram/messenger/ImageLoader.java", "org/telegram/messenger/MediaController.java"]:
+    _p = JAVA / _rel
+    _s = _p.read_text()
+    if "use_xrcgram_folder" in _s:
+        print(f"already patched: XRCGram media folder in {_rel}")
+        continue
+    _orig = _s
+    for _name in ["Telegram Images", "Telegram Video", "Telegram Audio",
+                  "Telegram Documents", "Telegram Files", "Telegram Stories"]:
+        _s = _s.replace(
+            f'"{_name}"',
+            f'(org.telegram.messenger.XrcSettings.getBool("use_xrcgram_folder", true) ? "XRCGram{_name[len("Telegram"):]}" : "{_name}")',
+        )
+    _s = _s.replace(', "Telegram")', f", {_folder})")
+    if _s != _orig:
+        _p.write_text(_s)
+        print(f"ok XRCGram media folder in {_rel}")
+    elif "use_xrcgram_folder" in _s:
+        print(f"already patched: XRCGram media folder in {_rel}")
+    else:
+        raise SystemExit(f"PATCH FAILED anchor not found: XRCGram media folder in {_rel}")
+
+# Downloads/audio: do not auto-play the next audio/voice when one ends.
+patch(
+    "org/telegram/messenger/MediaController.java",
+    """                                if (!playlist.isEmpty() && (playlist.size() > 1 || !messageObject.isVoice())) {""",
+    """                                if (!org.telegram.messenger.XrcSettings.getBool("do_not_play_next_audio", false) && !playlist.isEmpty() && (playlist.size() > 1 || !messageObject.isVoice())) {""",
+    "do not play next audio",
+)
+print("xrc settings sections patches done")

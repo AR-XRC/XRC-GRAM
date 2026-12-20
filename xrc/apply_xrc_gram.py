@@ -14,6 +14,13 @@ def sub_file(path, pattern, repl, count=0, flags=0):
     s = p.read_text()
     s2, n = re.subn(pattern, repl, s, count=count, flags=flags)
     if n == 0:
+        # Tolerate an already-applied patch (re-running on a partially or
+        # fully patched tree must not fail halfway through): if the literal
+        # replacement text is already present, this step is done. A
+        # different value in place still fails loudly below.
+        if isinstance(repl, str) and repl.split(";")[0].strip() in s:
+            print(f"already applied {path}: {pattern[:60]}")
+            return
         raise SystemExit(f"PATCH FAILED no match in {path}: {pattern[:60]}")
     else:
         p.write_text(s2)
@@ -21,9 +28,11 @@ def sub_file(path, pattern, repl, count=0, flags=0):
 
 # 1) applicationId base: com.xrc.gram (debug adds .beta, standalone adds .web)
 sub_file("gradle.properties", r"^APP_PACKAGE=.*$", "APP_PACKAGE=com.xrc.gram", flags=re.M)
-# Bump versionCode so fixed builds install over the broken first build.
-sub_file("gradle.properties", r"^APP_VERSION_CODE=(\d+)$",
-         lambda m: f"APP_VERSION_CODE={int(m.group(1)) + 3}", flags=re.M)
+# Fixed versionCode, higher than the shipped 7422 build so this installs
+# over it. Explicit number (not upstream+3) so re-runs and upstream bumps
+# cannot silently drift or go backwards; raise it deliberately per release.
+sub_file("gradle.properties", r"^APP_VERSION_CODE=\d+$",
+         "APP_VERSION_CODE=7430", flags=re.M)
 
 # 2) App name in every locale: XRC GRAM only
 for strings in sorted(SRC.glob("TMessagesProj/src/main/res/values*/strings.xml")):
