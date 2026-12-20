@@ -97,7 +97,8 @@ jobs:
           test -n "$APK"
           cp "$APK" dist/XRC-GRAM-debug-arm64.apk
           ls -lh dist/
-                - name: Upload APK artifact
+
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: XRC-GRAM-debug-arm64
